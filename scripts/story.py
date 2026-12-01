@@ -41,7 +41,7 @@ def muni_story(*, mname, pref, mk, siblings, codes, S, latest, prev, year_ago, l
     rank = sorted(siblings, key=lambda m: -muni_total[latest][m]).index(mk) + 1
     s = f"{mname}には、{latest_label}時点で障害福祉サービスの事業所が延べ{cur:,}か所あります。"
     if len(siblings) > 1:
-        s += f"{pref}の{len(siblings)}市区町村の中で{rank}番目の多さです。"
+        s += f"{pref}の{len(siblings)}市区町村の中で、多いほうから{rank}番目です。"
     if mpop and ppop and pref_total[latest].get(pi):
         a, b = cur / mpop * 10000, pref_total[latest][pi] / ppop * 10000
         w = _cmp(a, b)
@@ -162,7 +162,7 @@ def fac_story(*, no, name, cs, main, o, mk, pref, short, periods, latest, prev, 
             if older == 0 and fs != periods[0]:
                 s += f"{area}の{short}{len(same_muni)}か所の中で、もっとも早くから載っている事業所{'の1つ' if same else ''}です。"
             elif fs == periods[0]:
-                s += f"{area}の{short}{len(same_muni)}か所のうち、{older + same + 1}か所がこの時点からある古株です。"
+                s += f"{area}の{short}{len(same_muni)}か所のうち、{older + same + 1}か所がこの時点からある事業所です。"
             else:
                 s += f"{area}の{short}{len(same_muni)}か所のうち、これより前から載っているのは{older}か所です。"
         ps.append(s)
