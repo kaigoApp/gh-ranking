@@ -562,7 +562,7 @@ def page(path: str, title: str, desc: str, hero: str, body: str, scripts: str = 
 <footer class="site-foot"><div class="container">
   <div class="foot-brand">{LOGO}<div><b>{SITE_NAME}</b><span>{TAGLINE}。全国の障害福祉サービスの事業所を、国の公表データからまとめています。</span></div></div>
   <div>出典：独立行政法人福祉医療機構 <a href="https://www.wam.go.jp/content/wamnet/pcpub/top/sfkopendata/">WAM NET「障害福祉サービス等情報公表システムデータのオープンデータ」</a>を加工して作成。最新データ：{E(LATEST_LABEL)}時点。</div>
-  <div><a href="{rel}about/">運営者について</a>　<a href="{rel}report/">レポート</a>　<a href="{rel}contact/">お問い合わせ</a>　<a href="{rel}privacy/">プライバシーとアクセス解析について</a></div>
+  <div><a href="{rel}about/">運営者について</a>　<a href="{rel}report/">レポート</a>　<a href="{rel}kasan/">事業所の方へ：処遇改善加算の診断</a>　<a href="{rel}contact/">お問い合わせ</a>　<a href="{rel}privacy/">プライバシーとアクセス解析について</a></div>
   <div>事業所数は事業所番号の数です。1つの事業所が複数のサービスを行う場合は、サービスごとに数えています（延べ数）。新規掲載・掲載終了は公表システムへの掲載の有無で判定しており、実際の開設・廃止日とは一致しない場合があります。</div>
 </div></footer>
 <a class="saved-fab noprint" id="saved-fab" href="{rel}saved/" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1.8l2.5 5.2 5.7.8-4.1 4 1 5.6L10 14.7l-5.1 2.7 1-5.6-4.1-4 5.7-.8z" fill="currentColor"/></svg>保存した事業所<b id="saved-n">0</b></a>
@@ -1184,6 +1184,7 @@ def build():
     build_contact()
     build_start(S, codes, latest)
     build_kit()
+    build_kasan()
     build_about(codes)
     build_saved()
     build_reports(S, codes, periods)
@@ -2570,7 +2571,7 @@ def build_privacy():
 <section><h2>「近くの事業所」での位置情報</h2>
 <p>「いまいる場所から」を押したときの位置情報は、お使いの端末の中で距離を計算するためだけに使い、どこにも送りません。「住所で」さがすときは、入力した住所を緯度・経度に変えるために、国土地理院の住所検索に送ります。</p></section>
 <section><h2>「保存した事業所」の記録</h2>
-<p>★で保存した事業所と、書きこんだメモは、お使いの端末のブラウザの中にだけ残ります。{SITE_NAME}には送られません。ブラウザの記録を消すと、保存も消えます。保存した事業所のページの地図は、国土地理院の地図（地理院タイル）を読みこんで表示しています。</p></section>
+<p>★で保存した事業所と、書きこんだメモは、お使いの端末のブラウザの中にだけ残ります。{SITE_NAME}には送られません。ブラウザの記録を消すと、保存も消えます。事業所の方へ の「処遇改善加算のかんたん診断」に入れた数字と印も、同じように端末のブラウザの中だけで計算・保存し、送りません。保存した事業所のページの地図は、国土地理院の地図（地理院タイル）を読みこんで表示しています。</p></section>
 <section><h2>お問い合わせで送られた情報</h2>
 <p><a href="{rel}contact/">お問い合わせ</a>で入力されたお名前・メールアドレス・内容は、メールで{SITE_NAME}の運営者に届きます。お返事をするためだけに使い、ほかの目的には使いません。続けて大量に送られるのを防ぐため、送った日時と、IP アドレスを元に戻せない形に変えたものを3日間だけ残します。</p></section>
 <section id="report"><h2>地域レポートの受け取りで入力された情報</h2>
@@ -2936,6 +2937,74 @@ def build_kit():
          hero, body, script, noindex=True)
 
 
+KASAN_PATH = "kasan/"
+
+
+def build_kasan():
+    """事業所の方へ：処遇改善加算のかんたん診断。加算額の試算と、算定要件のチェック。
+    計算は site/assets/kasan.js が端末の中だけで行う。加算率・要件は令和8年6月以降のもの（改定のたびに kasan.js を直す）。"""
+    rel = "../"
+    hero = f"""<div>
+  {crumbs(rel, [("事業所の方へ：処遇改善加算のかんたん診断", None)])}
+  <div class="eyebrow" style="margin-top:12px">事業所の方へ（無料）</div>
+  <h1>処遇改善加算のかんたん診断</h1>
+  <p class="lede">サービスと1か月の報酬額から、福祉・介護職員等処遇改善加算の金額と、上の区分に上がるといくら増えるかを試算します。要件チェックで、いま満たしている区分と、上の区分に足りないことも分かります。</p>
+</div>"""
+    body = f"""
+<section id="ks-top"><h2>加算額を試算する</h2>
+<p class="sec-sub">加算は全額が職員の給料の原資になります。入力した内容はこの端末の中だけで計算し、どこにも送りません。</p>
+<div class="ks-grid">
+  <div class="ks-slip"><h3>入力</h3>
+    <div class="ks-row"><label for="ks-svc">サービスの種類</label><select id="ks-svc"></select></div>
+    <div class="ks-row"><label for="ks-amt">1か月の報酬額</label><div class="ks-yen"><input id="ks-amt" inputmode="numeric" autocomplete="off"><span>円</span></div>
+      <span class="ks-hint">国保連への請求額＋利用者負担。処遇改善加算と、家賃・食費などの実費は除きます。</span></div>
+    <div class="ks-row"><label for="ks-cur">今の加算の区分</label><select id="ks-cur"></select></div>
+    <div class="ks-row"><label for="ks-ppl">加算を配る職員の人数</label><input id="ks-ppl" inputmode="numeric" autocomplete="off">
+      <span class="ks-hint">1人あたりの目安を出すために使います。</span></div>
+    <div class="ks-row"><div><button type="button" class="sv-btn sub" id="ks-reset">例の数字に戻す</button></div>
+      <span class="ks-hint">はじめに入っている数字は説明用の例です。</span></div>
+  </div>
+  <div class="ks-result" aria-live="polite">
+    <div class="ks-k" id="ks-rk">今の区分での加算額（年間）</div>
+    <div class="ks-big" id="ks-ry">—</div>
+    <div class="ks-pair"><div><b id="ks-rm">—</b><span>1か月あたり</span></div><div><b id="ks-rp">—</b><span>職員1人あたり（月）</span></div></div>
+    <p class="ks-gain" id="ks-rg"></p>
+  </div>
+</div></section>
+
+<section><h2>区分ごとの加算額（年間）</h2>
+<p class="sec-sub">同じ報酬額でも、区分によって給料に回せる金額が大きく変わります。</p>
+<div class="ks-bars" id="ks-bars"></div></section>
+
+<section id="ks-check"><h2>要件チェック</h2>
+<p class="sec-sub">いまできていることに印をつけてください。満たしている区分と、上の区分に足りないことがその場で分かります。<b>書面にして全職員に知らせているところまで</b>できて、はじめて満たしたことになります。</p>
+<div class="ks-cols">
+  <div class="ks-stack">
+    <div class="ks-slip"><h3>給料と仕組み</h3><div id="ks-base"></div></div>
+    <div id="ks-envs" class="ks-stack"></div>
+    <p><button type="button" class="sv-btn sub" id="ks-clear">印をすべて外す</button></p>
+  </div>
+  <aside class="ks-verdict" id="ks-verdict" aria-live="polite"></aside>
+</div></section>
+
+<section class="ks-ask"><h2>区分を上げたいときは</h2>
+<p>「昇給の仕組みをどう決めればいいか分からない」「職場環境等の取り組みを増やしたい」など、区分を上げるための準備で困っていることや、あったら使いたい道具（昇給ルール・研修計画のひな形など）をお聞かせください。いただいた声をもとに、事業所の方向けの機能を作っています。</p>
+<p><a class="btn" id="ks-ask" data-base="{rel}contact/" href="{rel}contact/?k=kasan" rel="nofollow">困っていること・ほしい機能を送る</a></p>
+<p class="note">{SITE_NAME}は、行政への届出や書類の作成・提出の代行はしていません。計画書・実績報告の作成は、事業所ご自身か、社会保険労務士・行政書士などの専門家にご相談ください。</p></section>
+
+<section><h2>この診断について</h2>
+<ul class="flow">
+<li>加算率と要件は令和8年6月以降のものです。厚生労働省「<a href="https://www.mhlw.go.jp/content/12200000/001658029.pdf">令和8年度障害福祉サービス等報酬改定における改定事項について</a>」（令和8年2月18日）と、令和8年3月31日の通知の算定要件表をもとにしています。職場環境等の項目名は要旨です。</li>
+<li>実際の加算は単位数と地域区分の単価で計算されるため、金額は目安です。判定は要件の要点だけを見ています。届出の前に、必ず指定権者（都道府県・市区町村）の通知とQ&Aで確かめてください。</li>
+<li>令和8年度は特例として、キャリアパス要件Ⅰ〜Ⅳと職場環境等要件を「年度中に整備する誓約」で届け出ることもできます。年度内に整備して実績報告で示す必要があり、できていないと加算の返還になります。</li>
+<li>前回入れた内容は、次に開いたときのために、この端末のブラウザの中にだけ残ります。</li>
+</ul></section>"""
+    script = f'<script src="{rel}assets/kasan.js" defer></script>'
+    page(KASAN_PATH, "処遇改善加算のかんたん診断（障害福祉・令和8年度）",
+         "障害福祉サービスの処遇改善加算（令和8年度）の金額を試算し、算定要件を満たしている区分と、上の区分に足りないことを確かめられる無料の診断です。",
+         hero, body, script)
+
+
 def start_links(rel, here):
     """はじめての方へ の3つのページをつなぐ段。"""
     items = [("finder", START_PATH, "どのサービスを探せばいい？", "年齢と、やりたいことから選ぶ"),
@@ -2947,7 +3016,7 @@ def start_links(rel, here):
     return f'<section class="noprint"><h2>はじめての方へ</h2><div class="start-links">{cards}</div></section>'
 
 
-CONTACT_KINDS = ["掲載内容のまちがい", "サイトの使い方", "レポートについて", "取材・お仕事のご相談", "その他"]  # send.php の KINDS と同じにする
+CONTACT_KINDS = ["掲載内容のまちがい", "サイトの使い方", "レポートについて", "処遇改善加算の診断について", "取材・お仕事のご相談", "その他"]  # send.php の KINDS と同じにする
 
 
 def build_contact():
@@ -2988,6 +3057,12 @@ def build_contact():
     f.elements.kind.value = "レポートについて";
     var ed = (q.get("ed") || "").slice(0, 40);
     f.elements.body.value = r + "の地域レポート" + (ed ? "（" + ed + "）" : "") + "を作ってほしいです（リクエスト）。\\n";
+  }
+  // 処遇改善加算の診断（/kasan/）から来たとき：サービスと判定だけを先に入れておく
+  if (q.get("k") === "kasan") {
+    f.elements.kind.value = "処遇改善加算の診断について";
+    var ks = (q.get("s") || "").slice(0, 40), ka = (q.get("a") || "").slice(0, 12);
+    f.elements.body.value = (ks ? "サービス：" + ks + "\\n" : "") + (ka ? "診断で満たしている区分：" + ka + "\\n" : "") + "\\n困っていること・ほしい機能：\\n";
   }
   // 事業所ページの「まちがいを知らせる」から来たとき
   var fno = q.get("f") || "", fn = (q.get("fn") || "").slice(0, 80);

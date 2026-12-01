@@ -9,7 +9,7 @@ date_default_timezone_set('Asia/Tokyo');
 
 const SITE_NAME = 'ジモふく';
 const FROM = 'noreply@jimofuku.jp';
-const KINDS = ['掲載内容のまちがい', 'サイトの使い方', 'レポートについて', '取材・お仕事のご相談', 'その他'];
+const KINDS = ['掲載内容のまちがい', 'サイトの使い方', 'レポートについて', '処遇改善加算の診断について', '取材・お仕事のご相談', 'その他'];
 const PER_IP_10MIN = 3;    // 同じ人から10分に送れる数
 const PER_DAY = 50;        // サイト全体で1日に送れる数（いたずらでメールがあふれないように）
 

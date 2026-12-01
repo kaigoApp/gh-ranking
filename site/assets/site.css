@@ -769,3 +769,58 @@ ul.plain { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
 .form label.chk { display: flex; gap: 10px; align-items: center; font-weight: 400; }
 .form label.chk input { width: 22px; height: 22px; flex: none; margin: 0; accent-color: var(--brand); }
 #dl-form > label { align-content: start; }
+
+/* ---- 事業所の方へ：処遇改善加算のかんたん診断（/kasan/） ---- */
+.ks-grid { display: grid; gap: 20px; align-items: start; }
+@media (min-width: 820px) { .ks-grid { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); } }
+.ks-slip { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.ks-slip h3 { margin: 0; padding: 10px 16px; font-size: 14px; background: var(--bg); border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.ks-row { padding: 12px 16px; border-bottom: 1px solid var(--line); display: grid; gap: 6px; }
+.ks-row:last-child { border-bottom: 0; }
+.ks-row > label { font-weight: 700; font-size: 14px; }
+.ks-row select, .ks-row input { font: inherit; font-size: 16px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--fg); width: 100%; min-height: 44px; }
+.ks-yen { position: relative; }
+.ks-yen input { padding-right: 36px; text-align: right; font-variant-numeric: tabular-nums; }
+.ks-yen span { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); }
+.ks-hint { font-size: 12px; color: var(--muted); }
+.ks-result { background: var(--sun-soft); border-radius: var(--radius); padding: clamp(18px, 3vw, 28px); }
+.ks-result .ks-k { font-size: 14px; font-weight: 700; }
+.ks-big { font-family: var(--f-num); font-weight: 700; font-size: clamp(40px, 8vw, 60px); line-height: 1.05; font-variant-numeric: tabular-nums; white-space: nowrap; margin: 4px 0; }
+.ks-big small { font-family: var(--f-body); font-size: .36em; margin-left: 4px; }
+.ks-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.ks-pair b { display: block; font-family: var(--f-num); font-size: 22px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ks-pair span, .ks-gain { font-size: 14px; }
+.ks-gain { margin: 14px 0 0; font-weight: 700; }
+.ks-bars { display: grid; gap: 8px; max-width: 760px; }
+.ks-bar { display: grid; grid-template-columns: 5.5em minmax(0, 1fr) 9em; gap: 10px; align-items: center; }
+.ks-n { font-weight: 700; }
+.ks-bar.cur .ks-n::after { content: "（今）"; font-weight: 400; font-size: 12px; }
+.ks-t { height: 24px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.ks-f { height: 100%; background: var(--bar); transition: width .3s ease; }
+.ks-bar.cur .ks-f { background: var(--sun); }
+.ks-v { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ks-v span { font-size: 12px; color: var(--muted); margin-left: 4px; }
+@media (max-width: 520px) { .ks-bar { grid-template-columns: 4.5em minmax(0, 1fr); } .ks-v { grid-column: 1 / -1; text-align: left; margin-top: -4px; } }
+.ks-cols { display: grid; gap: 20px; align-items: start; }
+@media (min-width: 900px) { .ks-cols { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); } .ks-verdict { position: sticky; top: 84px; } }
+.ks-stack { display: grid; gap: 16px; }
+.ks-chk { display: flex; gap: 12px; align-items: flex-start; padding: 10px 16px; border-bottom: 1px solid var(--line); cursor: pointer; min-height: 44px; font-size: 14px; }
+.ks-chk:last-child { border-bottom: 0; }
+.ks-chk input { width: 22px; height: 22px; margin: 1px 0 0; flex: none; accent-color: var(--brand); }
+.ks-chk small { display: block; color: var(--muted); font-size: 12px; }
+.ks-no { margin-right: 4px; }
+.ks-cnt { font-weight: 400; color: var(--muted); }
+.ks-cnt.ok { color: var(--accent); font-weight: 700; }
+.ks-verdict { background: var(--surface); border: 2px solid var(--fg); border-radius: var(--radius); padding: 18px; }
+.ks-verdict .ks-k { font-size: 13px; color: var(--muted); font-weight: 700; }
+.ks-lv { font-family: var(--f-display); font-weight: 900; font-size: clamp(24px, 5vw, 34px); line-height: 1.2; margin: 2px 0 8px; }
+.ks-verdict h4 { margin: 14px 0 4px; font-size: 15px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.ks-verdict h4 span { font-weight: 400; color: var(--muted); font-size: 13px; white-space: nowrap; }
+.ks-verdict ul { margin: 0; padding-left: 1.2em; font-size: 14px; }
+.ks-verdict li.ok { color: var(--accent); }
+.ks-tip { font-size: 13px; background: var(--accent-soft); border-radius: 8px; padding: 10px 12px; margin: 12px 0 0; }
+.ks-apply { margin-top: 14px; width: 100%; }
+.ks-ask { background: var(--accent-soft); border-radius: var(--radius); padding: clamp(18px, 3vw, 28px); }
+.ks-ask ul { margin: 8px 0 14px; padding-left: 1.2em; }
+@media (prefers-reduced-motion: reduce) { .ks-f { transition: none; } }
+.ks-more { margin: 0 0 2px; font-size: 12px; color: var(--muted); }
