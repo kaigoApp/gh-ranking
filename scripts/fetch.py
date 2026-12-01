@@ -11,6 +11,7 @@ gzip 圧縮の CSV（data/slim/<コード>/<YYYYMM>.csv.gz）にして保存す�
 import csv
 import gzip
 import io
+import json
 import pathlib
 import re
 import sys
@@ -98,7 +99,21 @@ def slim(zip_bytes: bytes) -> list[dict]:
     return out
 
 
+# 公表データの内容がまちがっているとわかった事業所の訂正（data/fixes.json）。保存するときに直しておく
+FIX_FIELDS = ("tel", "url")
+
+
+def apply_fixes(rows: list[dict]) -> list[dict]:
+    fixes = json.loads((ROOT / "data" / "fixes.json").read_text(encoding="utf-8"))["offices"]
+    for r in rows:
+        for k in FIX_FIELDS:
+            if k in fixes.get(r["no"], {}):
+                r[k] = fixes[r["no"]][k]
+    return rows
+
+
 def save(code: str, period: str, rows: list[dict]) -> pathlib.Path:
+    rows = apply_fixes(rows)
     dest = SLIM / code / f"{period}.csv.gz"
     dest.parent.mkdir(parents=True, exist_ok=True)
     buf = io.StringIO()
