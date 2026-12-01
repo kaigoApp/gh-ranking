@@ -32,6 +32,7 @@ import urllib.parse
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from services import GROUPS, PREF_SLUGS, PREFS, SERVICES  # noqa: E402
 import ogp  # noqa: E402
+import story  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SLIM = ROOT / "data" / "slim"
@@ -1157,7 +1158,15 @@ def build():
                        for m in sorted(siblings, key=lambda m: -muni_total[latest][m]) if m != mk)
         ido_link = (f'<p class="sec-sub">外出の付きそいは<a href="{href(rel, path + IDO_SLUG + "/")}">{E(mname)}の移動支援（ガイドヘルプ）</a>のページにまとめています。</p>'
                     if any(S[c][latest]["muni"].get(mk) for c in IDO_CODES if c in S) else "")
+        fresh_n = sum(1 for no, o in S[GH][latest]["offices"].items() if no in FRESH and mk in o["munis"]) if GH in S else 0
+        story_html = story.muni_story(
+            mname=mname, pref=pref, mk=mk, siblings=siblings, codes=codes, S=S, latest=latest, prev=prev,
+            year_ago=year_ago, latest_label=LATEST_LABEL, muni_total=muni_total, pref_total=pref_total,
+            mpop=pop_of(pi, mname), ppop=POP_PREF.get(pi), fresh_n=fresh_n, services=SERVICES, gh=GH, label=label)
+        story_sec = (f'<section class="story"><h2>{E(mname)}の障害福祉のいま</h2>{story_html}'
+                     f'<p class="note">{E(LATEST_LABEL)}時点の国の公表データ（WAM NET）から、ジモふくがまとめました。件数は延べ数です。</p></section>') if story_html else ""
         body = f"""
+{story_sec}
 <section><h2>{E(mname)}の事業所一覧</h2><p class="sec-sub">事業所名を押すと、電話番号や地図のある詳しいページへ移れます。「新規掲載」の印があるグループホームは最近できた事業所で、入居者を募集している可能性があるため先頭に並べています。ほかのサービスは、サービス名を押すと一覧が開きます。</p>
 <div class="dir">{"".join(dirs)}</div>{ido_link}</section>
 <section><h2>{E(mname)}のサービス別の事業所数</h2><p class="sec-sub">サービス名を押すと、{E(mname)}のそのサービスの事業所が見られます。増減は{E(label(prev))}との比較、順位は{E(pref)}内の市区町村の中での順位です。</p>
@@ -1714,6 +1723,17 @@ def build_facilities(S, codes, periods, latest, new_nos):
             for mk in oc["munis"]:
                 by_muni[(mk, c)].append(no)
     rel = "../../"
+    prev = periods[-2]
+    # 解説文用：地域・サービスごとの定員の分布と、法人の広がり
+    caps_muni = collections.defaultdict(list)
+    caps_pref = collections.defaultdict(list)
+    for no, cs in offs.items():
+        for c, oc in cs.items():
+            if (oc.get("cap") or "").isdigit():
+                caps_pref[(oc["p"], c)].append(int(oc["cap"]))
+                for mk_ in oc["munis"]:
+                    caps_muni[(mk_, c)].append(int(oc["cap"]))
+    corp_pref_n = {k: len({offs[x][main[x]]["p"] for x in v}) for k, v in by_corp.items()}
 
     def place_of(no):
         o = offs[no][main[no]]
@@ -1853,7 +1873,18 @@ def build_facilities(S, codes, periods, latest, new_nos):
         report = (f'<p class="note fix-link">情報がまちがっているときは、<a href="{rel}contact/?f={E(no)}&amp;fn={urllib.parse.quote(name)}" rel="nofollow">まちがいを知らせる</a>から教えてください。'
                   f'確かめて、このサイトの表示を直します。</p>')
         corp_more_note = f'<p class="note">ほか{corp_more}件は<a href="{href(rel, corp_path(o["corp_key"]))}">法人のページ</a>へ。</p>' if corp_more > 0 and corp_path(o["corp_key"]) else (f'<p class="note">ほか{corp_more}件。</p>' if corp_more > 0 else "")
+        near3 = len(near.find(m, *here, k=10 ** 6, skip={no}, max_km=3.0)) if here else None
+        fac_story = story.fac_story(
+            no=no, name=name, cs=cs, main=m, o=o, mk=mk, pref=pref, short=short, periods=periods, latest=latest, prev=prev,
+            first_seen=first_seen, same_muni=by_muni[(mk, m)] if mk else [], cap_pool_muni=caps_muni.get((mk, m), []),
+            cap_pool_pref=caps_pref.get((pi, m), []),
+            prev_offices={c: S[c][prev]["offices"].get(no) if prev in S[c] and S[c][prev]["offices"] else None for c in cs},
+            corp_nos=len(by_corp[o["corp_key"]]), corp_prefs=corp_pref_n.get(o["corp_key"], 1), near3=near3,
+            fresh=no in FRESH, services=SERVICES, gh=GH, label=label)
+        story_sec = (f'<section class="story"><h2>{E(name)}について</h2>{fac_story}'
+                     f'<p class="note">{E(LATEST_LABEL)}時点までの国の公表データ（WAM NET）から、ジモふくがまとめました。</p></section>') if fac_story else ""
         body = f"""<div class="fac-cols"><div class="fac-main">
+{story_sec}
 <section><h2>基本情報</h2>
 <div class="table-wrap"><table class="info"><tbody>{info_html}</tbody></table></div>
 <p class="note">{E(LATEST_LABEL)}時点の国の公表データです。空き状況や費用などは、事業所に直接お問い合わせください。</p>{gh_cost if GH in cs else ""}
