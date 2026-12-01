@@ -241,9 +241,24 @@ def addition_rows(code: str, period: str, rows):
     return out
 
 
+# 公表データの内容が古い・まちがっているとわかった事業所の訂正（事業所番号 → 項目）。電話番号とホームページの URL。
+# 読むときに置きかえるので、事業所ページ・一覧・検索データ・ダウンロード用のファイルのどこにも元の値は出ない
+FIXES = json.loads((ROOT / "data" / "fixes.json").read_text(encoding="utf-8"))["offices"]
+FIX_FIELDS = ("tel", "url")
+
+
+def apply_fix(r):
+    f = FIXES.get(r["no"])
+    if f:
+        for k in FIX_FIELDS:
+            if k in f:
+                r[k] = f[k]
+    return r
+
+
 def read_slim(path: pathlib.Path):
     with gzip.open(path, "rt", encoding="utf-8") as f:
-        rows = [r for r in csv.DictReader(f) if not excluded(r)]
+        rows = [apply_fix(r) for r in csv.DictReader(f) if not excluded(r)]
     yield from rows
     yield from addition_rows(path.parent.name, path.name[:6], rows)
 
@@ -284,8 +299,6 @@ def summarize(path: pathlib.Path, keep: bool):
                 nos={no: o["rows"] for no, o in offices.items()})
 
 
-# 公表データの内容が古いとわかった事業所の訂正（事業所番号 → 項目）。いまはホームページの URL だけ。
-FIXES = json.loads((ROOT / "data" / "fixes.json").read_text(encoding="utf-8"))["offices"]
 
 # 就労継続支援B型の平均工賃（月額）。都道府県の「工賃実績」の公表資料から scripts/parse_kouchin.py が作る（事業所番号 → 金額など）
 KOUCHIN_PREF = {"hokkaido": "北海道", "miyagi": "宮城県", "chiba": "千葉県", "tokyo": "東京都", "kanagawa": "神奈川県",
