@@ -48,6 +48,11 @@ SITE_NAME = "ジモふく"
 TAGLINE = "地元の障害福祉が見つかる"
 WATCH_GAPS = ["33", "46", "65", "63", "22", "52"]  # レポートで「ない市区町村」を数えるサービス
 GH = "33"  # 住居数を出すのはグループホームだけ
+AKI_PATH = "aki/"          # グループホームの空き情報のフォーム（送信と公開は site/aki/ の PHP）
+AKI_PENDING_DAYS = 30      # 確認待ちを残す日数（site/aki/common.php の PENDING_DAYS と同じにする）
+AKI_TYPES = ["身体障害", "知的障害", "精神障害", "難病"]   # common.php の TYPES と同じにする
+AKI_SEXES = ["男性", "女性", "男女どちらも"]                # common.php の SEXES と同じにする
+AKI_GH = {}                # 事業所番号 → [名前, 都道府県と市区町村, 電話]（build_facilities が集める）
 B_CODE = "46"  # 就労継続支援B型（平均工賃を出す）
 GA_ID = "G-1DLDV43DSJ"  # Google アナリティクスの測定 ID（G-…）。空ならアクセス解析のタグを入れない
 
@@ -1208,6 +1213,7 @@ def build():
     build_contact()
     build_start(S, codes, latest)
     build_kit()
+    build_aki()
     build_about(codes)
     build_saved()
     build_reports(S, codes, periods)
@@ -1323,8 +1329,8 @@ def build_muni_services(S, codes, periods, latest, prev, new_nos, pref_munis):
                               f'受けるかどうかは事業所が決めるもので、印がないことはサービスがよくないという意味ではありません。評価の内容は各事業所のページからご覧ください。</p>')
             body = f"""
 <section><h2>{E(mname)}の{E(short)}の一覧</h2>{density}<p class="sec-sub">{cur:,}か所の事業所があります。事業所名を押すと、電話番号や地図のある詳しいページへ移れます。{fresh_note}空き状況や費用などは、各事業所にお問い合わせください。</p>{wage_note}
-{tools}
-<div class="dir"><details open><summary>{E(short)}<span class="c">{len(offs):,}件</span></summary><ul id="flt-list">{items}</ul></details></div>{ido}</section>
+{tools}{'<p class="callout aki-list-note" id="aki-list-note" hidden></p>' if c == GH else ""}
+<div class="dir"><details open><summary>{E(short)}<span class="c">{len(offs):,}件</span></summary><ul id="flt-list">{items}</ul></details></div>{ido}{aki_cta(rel) if c == GH else ""}</section>
 {job_ad("muni_service") if c in WORK_CODES else ""}
 <section><h2>{E(mname)}で{E(short)}を使い始めるまで</h2>{flow_html(c, mname, rel)}</section>
 {area_box(rel, pi, mname, c, per, cur - pv if pv is not None else None, n_new)}
@@ -1334,7 +1340,8 @@ def build_muni_services(S, codes, periods, latest, prev, new_nos, pref_munis):
             new_txt = f"この半年で{n_new}か所が新しく載りました。" if n_new else ""
             page(ms_path(pi, mname, c), f"{mname}の{sname}一覧 {cur:,}か所（{pref}）",
                  f"{pref}{mname}の{sname}の事業所{cur:,}か所の一覧（{LATEST_LABEL}時点）。{new_txt}電話番号・地図・運営法人と、使い始めるまでの流れ。",
-                 hero, body, f'<script src="{rel}assets/filter.js" defer></script>' if len(offs) >= 5 else "", og=muni_og(pi, mname))
+                 hero, body, (f'<script src="{rel}assets/filter.js" defer></script>' if len(offs) >= 5 else "")
+                 + (f'<script src="{rel}assets/aki.js" defer></script>' if c == GH else ""), og=muni_og(pi, mname))
             count += 1
     print(f"市区町村×サービスのページ: {count:,}")
 
@@ -1379,6 +1386,8 @@ def li_attrs(no, o, c, is_new):
         a.append(f'data-cap="{int(o["cap"])}"')
     if c == B_CODE and no in KOUCHIN:
         a.append(f'data-wage="{KOUCHIN[no]["yen"]}"')
+    if c == GH:
+        a.append(f'data-no="{E(no)}"')   # 空き情報（assets/aki.js）を結びつける
     return (" " + " ".join(a)) if a else ""
 
 
@@ -1404,7 +1413,9 @@ def sort_tools(c):
             '<button type="button" data-only="sat" aria-pressed="false">土曜も開いている</button>'
             '<button type="button" data-only="sun" aria-pressed="false">日曜も開いている</button>'
             '<button type="button" data-only="late" aria-pressed="false">17時以降も</button>'
-            '<button type="button" data-only="new" aria-pressed="false">新しく載った所</button></div>'
+            '<button type="button" data-only="new" aria-pressed="false">新しく載った所</button>'
+            + ('<button type="button" data-only="aki" aria-pressed="false" hidden>空きあり</button>' if c == GH else '')
+            + '</div>'
             f'<label class="sort"><span>並べかえ</span><select id="sort-by">{opts}</select></label></div>')
 
 
@@ -1898,11 +1909,15 @@ def build_facilities(S, codes, periods, latest, new_nos):
             fresh=no in FRESH, services=SERVICES, gh=GH, label=label)
         story_sec = (f'<section class="story"><h2>{E(name)}について</h2>{fac_story}'
                      f'<p class="note">{E(LATEST_LABEL)}時点までの国の公表データ（WAM NET）から、ジモふくがまとめました。</p></section>') if fac_story else ""
+        aki_sec = aki_box(rel, no) if GH in cs else ""
+        if GH in cs:
+            AKI_GH[no] = [name, place, tel]
         body = f"""<div class="fac-cols"><div class="fac-main">
+{aki_sec}
 {story_sec}
 <section><h2>基本情報</h2>
 <div class="table-wrap"><table class="info"><tbody>{info_html}</tbody></table></div>
-<p class="note">{E(LATEST_LABEL)}時点の国の公表データです。空き状況や費用などは、事業所に直接お問い合わせください。</p>{gh_cost if GH in cs else ""}
+<p class="note">{E(LATEST_LABEL)}時点の国の公表データです。空き状況や費用などは、事業所に直接お問い合わせください。</p>{gh_cost if GH in cs else ""}{aki_office_link(rel, no) if GH in cs else ""}
 <p class="note">「保存する」を押すと、<a href="{rel}saved/">保存した事業所</a>のページで、ほかの事業所と並べて比べたり、地図つきの一覧を印刷したりできます。</p>{report}{fav_json}</section>
 {around_gh(*here, mk[1] if mk else "") if GH in cs and here else ""}
 {nb_sec}</div><div class="fac-side">
@@ -1918,8 +1933,12 @@ def build_facilities(S, codes, periods, latest, new_nos):
             title = f"{name}（{place}）の{svc_label(m)}{'など' if len(cs) > 1 else ''}"
         page(path, title,
              f"{name}は{o['corp']}が運営する{place}の{labels}の事業所。所在地、電話番号、同じ法人や同じ地域の事業所。",
-             hero, body, og=muni_og(*mk) if mk else "og/top.png")
+             hero, body, f'<script src="{rel}assets/aki.js" defer></script>' if GH in cs else "", og=muni_og(*mk) if mk else "og/top.png")
     print(f"施設ページ: {len(offs):,}")
+    # 空き情報のフォーム（aki/send.php）が、受け付けてよい事業所かを確かめる一覧
+    (OUT / "aki").mkdir(parents=True, exist_ok=True)
+    (OUT / "aki" / "gh.json").write_text(json.dumps(AKI_GH, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    print(f"空き情報を受け付けるグループホーム: {len(AKI_GH):,}")
     build_gone(S, codes, periods, latest, offs, names, near_html)
     muni_list = sorted({mk for c in codes for mk in S[c][latest]["muni"]})
     # 検索用の索引。事業所が多いので8つに分け、検索欄を触ったときに並行して読み込む。
@@ -2619,6 +2638,9 @@ def build_privacy():
 <p>★で保存した事業所と、書きこんだメモは、お使いの端末のブラウザの中にだけ残ります。{SITE_NAME}には送られません。ブラウザの記録を消すと、保存も消えます。保存した事業所のページの地図は、国土地理院の地図（地理院タイル）を読みこんで表示しています。</p></section>
 <section><h2>お問い合わせで送られた情報</h2>
 <p><a href="{rel}contact/">お問い合わせ</a>で入力されたお名前・メールアドレス・内容は、メールで{SITE_NAME}の運営者に届きます。お返事をするためだけに使い、ほかの目的には使いません。続けて大量に送られるのを防ぐため、送った日時と、IP アドレスを元に戻せない形に変えたものを3日間だけ残します。</p></section>
+<section id="aki"><h2>グループホームの空き情報で送られた情報</h2>
+<p><a href="{rel}{AKI_PATH}">空き情報のフォーム</a>で送られた空き状況・入居できる方・費用のめやす・ひとことは、運営者が確かめたうえで、事業所ページと一覧に載せます。担当者のお名前・連絡先・メールアドレスは、送った方が事業所の職員かを確かめるためと、掲載のお知らせを送るためだけに使い、サイトには載せません。</p>
+<p>送られた内容は{SITE_NAME}のサーバー（エックスサーバー）の公開されていない場所に保存し、運営者にもメールで届きます。確認が終わったもの、または{AKI_PENDING_DAYS}日たったものは消します。続けて大量に送られるのを防ぐため、送った日時と、IP アドレスを元に戻せない形に変えたものを3日間だけ残します。</p></section>
 <section id="report"><h2>地域レポートの受け取りで入力された情報</h2>
 <p><a href="{rel}{AREA_PATH}">地域レポート（無料）</a>の受け取りで入力されたメールアドレス・お立場・法人・団体名・選んだ市区と版は、{SITE_NAME}のサーバー（エックスサーバー）の公開されていない場所に保存し、運営者にもメールで届きます。</p>
 <ul>
@@ -2974,12 +2996,149 @@ def build_kit():
 <p class="kit-badge"><img src="{rel}badge.svg" width="200" height="56" alt="ジモふくに掲載されています"></p>
 <textarea id="kit-code" class="kit-code" rows="3" readonly></textarea>
 <p><button type="button" class="sv-btn sub" id="kit-copy-code">コードをコピー</button></p></section>
+<section id="kit-aki" hidden><h2>グループホームの空き情報を載せる（無料）</h2><p>空いている部屋の数や、入居できる方を、事業所ページに載せられます。入居先を探しているご家族や相談支援専門員の方に見てもらえます。</p>
+<p><a class="btn" id="kit-aki-link" href="{rel}aki/">空き情報を載せる・更新する</a></p></section>
 <section><h2>載っている情報を直したいとき</h2><p>{SITE_NAME}の情報は国の公表データ（WAM NET）から作っています。まちがいは<a id="kit-fix" href="{rel}contact/">お問い合わせ</a>からお知らせください。このサイトの表示を直します。</p></section>
 <div class="kit-card" aria-hidden="true"><div class="kit-card-in"><div><span class="kit-card-eyebrow">くわしい情報はこちら</span><b id="kit-card-name"></b><span>地図・電話番号・近くの事業所</span><span class="kit-card-site">{SITE_NAME}　jimofuku.jp</span></div><div id="kit-card-qr"></div></div></div>
 </div>"""
     script = f'<script src="{rel}assets/qrcode.js" defer></script><script src="{rel}assets/kit.js" defer></script>'
     page("kit/", "事業所の方へ：ページを紹介する（QRコード・バナー）", f"{SITE_NAME}の事業所ページを、QRコードやバナーでチラシ・ホームページから紹介できます（無料）。",
          hero, body, script, noindex=True)
+
+
+def aki_box(rel, no):
+    """事業所ページの空き情報の欄。中身は assets/aki.js が aki/list.php から入れる（届いていなければ出さない）。"""
+    return (f'<section class="aki-box" id="aki-box" data-f="{E(no)}" hidden><h2>空き情報</h2><div class="aki-body"></div>'
+            f'<p class="note">事業所から届いた情報を、{SITE_NAME}が確かめて載せています。空き状況はすぐに変わるので、見学や入居の前に電話で確かめてください。'
+            f'<a href="{rel}{AKI_PATH}?f={E(no)}" rel="nofollow">事業所の方：空き情報を更新する</a></p></section>')
+
+
+def aki_office_link(rel, no):
+    return (f'<p class="note aki-office">グループホームの方へ：<a href="{rel}{AKI_PATH}?f={E(no)}" rel="nofollow">このホームの空き情報を載せる（無料）</a>。'
+            f'空いている部屋の数や入居できる方を、このページに載せられます。</p>')
+
+
+def aki_cta(rel):
+    return (f'<p class="note aki-office">グループホームの方へ：空き情報を無料で載せられます。各ホームのページの「このホームの空き情報を載せる」からお送りください。'
+            f'載せたホームは、この一覧の先頭に「空きあり」の印つきで並びます。</p>')
+
+
+def build_aki():
+    """グループホームの空き情報のフォーム（/aki/?f=事業所番号）。送られた内容は運営者が確かめてから公開する（site/aki/）。"""
+    rel = "../"
+    hero = f"""<div>
+  {crumbs(rel, [("グループホームの空き情報を載せる", None)])}
+  <div class="eyebrow" style="margin-top:12px">グループホームの方へ（無料）</div>
+  <h1>空き情報を載せる・更新する</h1>
+  <p class="lede">空いている部屋の数や、入居できる方を、{SITE_NAME}の事業所ページに載せられます。入居先を探しているご家族や、相談支援専門員の方に見てもらえます。費用はかかりません。</p>
+</div>"""
+    sexes = "".join(f'<label class="aki-opt"><input type="radio" name="sex" value="{E(x)}" required> {E(x)}</label>' for x in AKI_SEXES)
+    types = "".join(f'<label class="aki-opt"><input type="checkbox" name="types[]" value="{E(x)}"> {E(x)}</label>' for x in AKI_TYPES)
+    rooms = "".join(f'<option value="{n}">{n}室</option>' for n in range(1, 11)) + '<option value="11">11室以上</option>'
+    body = f"""
+<section id="aki-none" hidden><h2>ホームを選んでください</h2>
+<p>グループホームの事業所ページにある「このホームの空き情報を載せる」から開いてください。ホームは<a href="{rel}#search">検索</a>で見つけられます。</p></section>
+<section id="aki-form-sec" hidden><h2>入力してください</h2>
+<p class="kit-name">ホーム：<b id="aki-name"></b>（事業所番号 <span id="aki-no"></span>）</p>
+<p class="callout" id="aki-now" hidden></p>
+<form class="form aki-form" method="post" action="send.php" id="aki-form">
+  <input type="hidden" name="f" value="">
+  <fieldset class="wide aki-fs"><legend>いまの空き状況<span class="req">必須</span></legend>
+    <label class="aki-opt"><input type="radio" name="status" value="open" required checked> 空きあり</label>
+    <label class="aki-opt"><input type="radio" name="status" value="full"> いまは空きなし（満室）</label></fieldset>
+  <div class="wide aki-open">
+    <div class="form-row">
+      <label><span>空いている部屋の数<span class="req">必須</span></span><select name="rooms">{rooms}</select></label>
+      <fieldset class="aki-fs"><legend>体験入居<span class="req">必須</span></legend>
+        <label class="aki-opt"><input type="radio" name="trial" value="yes" checked> できる</label>
+        <label class="aki-opt"><input type="radio" name="trial" value="no"> できない・相談</label></fieldset>
+    </div>
+    <fieldset class="aki-fs"><legend>入居できる方<span class="req">必須</span></legend>{sexes}</fieldset>
+    <fieldset class="aki-fs"><legend>受け入れる障害（あてはまるものすべて）<span class="req">必須</span></legend>{types}</fieldset>
+    <label><span>1か月の費用のめやす<span class="opt">任意</span></span><input name="cost" maxlength="40" placeholder="例：家賃・食費・光熱水費などで 月8万円ほど"></label>
+    <label><span>ひとこと<span class="opt">任意・300字まで</span></span><textarea name="note" maxlength="300" placeholder="例：駅から徒歩10分。日中活動先への送迎があります。見学はいつでもどうぞ。"></textarea></label>
+  </div>
+  <fieldset class="wide aki-fs aki-who"><legend>送る方について（サイトには載せません）</legend>
+    <label><span>担当者のお名前<span class="req">必須</span></span><input name="person" maxlength="60" required autocomplete="name"></label>
+    <label><span>確認の連絡先（電話番号）<span class="req">必須</span></span><input name="contact" maxlength="100" required inputmode="tel" autocomplete="tel"></label>
+    <label class="wide"><span>メールアドレス<span class="opt">任意</span></span><input name="email" type="email" maxlength="254" autocomplete="email" inputmode="email"><small class="note">載せたときに、お知らせをお送りします。</small></label>
+  </fieldset>
+  <label class="wide aki-agree"><input type="checkbox" name="agree" value="1" required> この事業所の職員（または運営法人の者）として送ります</label>
+  <div class="hp" aria-hidden="true"><label>空けておいてください<input name="website" tabindex="-1" autocomplete="off"></label></div>
+  <input type="hidden" name="e" value="0">
+  <p class="note">送った内容は、{SITE_NAME}の運営者が確かめてから載せます（数日かかることがあります）。はじめての事業所には、なりすましを防ぐため、公表されている事業所の電話番号へ確認のお電話をすることがあります。入居者の方の個人情報は書かないでください。入力された情報の扱いは<a href="{rel}privacy/#aki">プライバシーについて</a>をご覧ください。</p>
+  <button class="btn" type="submit">送る</button>
+  <noscript><p class="callout">送るには、ブラウザの JavaScript を有効にしてください。</p></noscript>
+</form></section>"""
+    script = """<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var no = new URLSearchParams(location.search).get("f") || "";
+  if (!/^[0-9A-Za-z]{1,20}$/.test(no)) { $("aki-none").hidden = false; return; }
+  var f = $("aki-form"), t0 = Date.now();
+  f.elements.f.value = no;
+  $("aki-no").textContent = no;
+  var openBox = f.querySelector(".aki-open");
+  function sync() {
+    var open = f.elements.status.value === "open";
+    openBox.hidden = !open;
+    f.elements.rooms.required = open;
+    [].forEach.call(f.querySelectorAll('[name=sex]'), function (x) { x.required = open; });
+  }
+  [].forEach.call(f.elements.status, function (r) { r.addEventListener("change", sync); });
+  sync();
+  f.addEventListener("submit", function (ev) {
+    if (f.elements.status.value === "open" && !f.querySelector('[name="types[]"]:checked')) {
+      ev.preventDefault();
+      alert("受け入れる障害の種類を1つ以上選んでください。");
+      return;
+    }
+    f.elements.e.value = Date.now() - t0;
+    f.querySelector("button[type=submit]").disabled = true;
+  });
+  window.addEventListener("pageshow", function () { f.querySelector("button[type=submit]").disabled = false; });
+  // 事業所ページから名前を読み、グループホームかを確かめる
+  fetch("../f/" + no + "/", { cache: "no-cache" }).then(function (r) { return r.ok ? r.text() : ""; }).then(function (t) {
+    var m = t.match(/<script type="application\\/json" id="fav-data">([\\s\\S]*?)<\\/script>/);
+    if (!m || t.indexOf('id="aki-box"') < 0) { $("aki-none").hidden = false; return; }
+    $("aki-name").textContent = JSON.parse(m[1]).name;
+    $("aki-form-sec").hidden = false;
+  }).catch(function () { $("aki-none").hidden = false; });
+  // いま載っている内容があれば、入力欄に入れておく（更新しやすいように）
+  fetch("list.php", { cache: "no-cache" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+    var a = d && d.f && d.f[no];
+    if (!a) return;
+    var y = a.date.split("-");
+    $("aki-now").textContent = "いま載っている内容（" + y[0] + "年" + (+y[1]) + "月" + (+y[2]) + "日）を入れてあります。変わったところを直して送ってください。";
+    $("aki-now").hidden = false;
+    f.elements.status.value = a.status;
+    if (a.status === "open") {
+      f.elements.rooms.value = String(Math.min(a.rooms, 11));
+      f.elements.sex.value = a.sex;
+      f.elements.trial.value = a.trial ? "yes" : "no";
+      [].forEach.call(f.querySelectorAll('[name="types[]"]'), function (x) { x.checked = (a.types || []).indexOf(x.value) >= 0; });
+      f.elements.cost.value = a.cost || "";
+      f.elements.note.value = a.note || "";
+    }
+    sync();
+  }).catch(function () {});
+})();
+</script>"""
+    page(AKI_PATH, "グループホームの空き情報を載せる（無料）",
+         f"グループホームの空き状況を、{SITE_NAME}の事業所ページに無料で載せられます。", hero, body, script, noindex=True)
+    for n in ("common.php", "send.php", "ok.php", "list.php"):
+        shutil.copy(ROOT / "site" / "aki" / n, OUT / AKI_PATH / n)
+
+    rel = "../../"
+    hero = f"""<div>
+  {crumbs(rel, [("グループホームの空き情報を載せる", href(rel, AKI_PATH)), ("受け付けました", None)])}
+  <h1>受け付けました</h1>
+</div>"""
+    body = f"""<section class="form-done"><p>空き情報をお送りいただき、ありがとうございます。{SITE_NAME}の運営者が内容を確かめてから、事業所ページに載せます。数日かかることがありますので、お待ちください。</p>
+<p>はじめての事業所には、公表されている事業所の電話番号へ、確認のお電話をすることがあります。</p>
+<p>空き状況が変わったとき（満室になったときも）は、事業所ページの「空き情報を載せる・更新する」から、もう一度お送りください。</p>
+<p><a href="{rel}">トップページへもどる</a></p></section>"""
+    page(AKI_PATH + "thanks/", "受け付けました", "グループホームの空き情報を受け付けました。", hero, body, noindex=True)
 
 
 def start_links(rel, here):

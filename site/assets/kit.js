@@ -36,6 +36,11 @@
     $('kit-card-name').textContent = rec.name;
     $('kit-url').textContent = url; $('kit-url').href = url;
     $('kit-fix').href = new URL(`contact/?f=${no}&fn=${encodeURIComponent(rec.name)}`, ROOT).href;
+    // グループホームなら、空き情報を載せる入口を出す
+    if (t.includes('id="aki-box"')) {
+      $('kit-aki-link').href = new URL(`aki/?f=${no}`, ROOT).href;
+      $('kit-aki').hidden = false;
+    }
     const big = qr(600);
     const img = new Image(); img.src = big.toDataURL('image/png'); img.alt = ''; img.width = 220; img.height = 220;
     $('kit-qr').appendChild(img);
