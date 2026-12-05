@@ -52,6 +52,7 @@ AKI_PATH = "aki/"          # グループホームの空き情報のフォーム
 AKI_PENDING_DAYS = 30      # 確認待ちを残す日数（site/aki/common.php の PENDING_DAYS と同じにする）
 AKI_TYPES = ["身体障害", "知的障害", "精神障害", "難病"]   # common.php の TYPES と同じにする
 AKI_SEXES = ["男性", "女性", "男女どちらも"]                # common.php の SEXES と同じにする
+AKI_PREF = {}              # 事業所番号 → 都道府県の番号（入口でさがす一覧を都道府県ごとに分ける）
 AKI_GH = {}                # 事業所番号 → [名前, 都道府県と市区町村, 電話]（build_facilities が集める）
 B_CODE = "46"  # 就労継続支援B型（平均工賃を出す）
 GA_ID = "G-1DLDV43DSJ"  # Google アナリティクスの測定 ID（G-…）。空ならアクセス解析のタグを入れない
@@ -568,7 +569,7 @@ def page(path: str, title: str, desc: str, hero: str, body: str, scripts: str = 
 <footer class="site-foot"><div class="container">
   <div class="foot-brand">{LOGO}<div><b>{SITE_NAME}</b><span>{TAGLINE}。全国の障害福祉サービスの事業所を、国の公表データからまとめています。</span></div></div>
   <div>出典：独立行政法人福祉医療機構 <a href="https://www.wam.go.jp/content/wamnet/pcpub/top/sfkopendata/">WAM NET「障害福祉サービス等情報公表システムデータのオープンデータ」</a>を加工して作成。最新データ：{E(LATEST_LABEL)}時点。</div>
-  <div><a href="{rel}about/">運営者について</a>　<a href="{rel}report/">レポート</a>　<a href="{rel}contact/">お問い合わせ</a>　<a href="{rel}privacy/">プライバシーとアクセス解析について</a></div>
+  <div><a href="{rel}{AKI_PATH}">グループホームの空き情報を載せる（無料）</a>　<a href="{rel}about/">運営者について</a>　<a href="{rel}report/">レポート</a>　<a href="{rel}contact/">お問い合わせ</a>　<a href="{rel}privacy/">プライバシーとアクセス解析について</a></div>
   <div>事業所数は事業所番号の数です。1つの事業所が複数のサービスを行う場合は、サービスごとに数えています（延べ数）。新規掲載・掲載終了は公表システムへの掲載の有無で判定しており、実際の開設・廃止日とは一致しない場合があります。</div>
 </div></footer>
 <a class="saved-fab noprint" id="saved-fab" href="{rel}saved/" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1.8l2.5 5.2 5.7.8-4.1 4 1 5.6L10 14.7l-5.1 2.7 1-5.6-4.1-4 5.7-.8z" fill="currentColor"/></svg>保存した事業所<b id="saved-n">0</b></a>
@@ -867,6 +868,7 @@ def build():
 <a class="pro-link" href="data/"><span class="eyebrow">お仕事で使う方へ</span><b>地域ごとのくらべ表と、ダウンロードできるデータ</b><span>事業所の運営・相談支援・自治体の計画づくりに。市区町村ごとの事業所数と増え方、半年間に新しく載った事業所の一覧を、Excel で開けるファイルでも配っています。</span><i aria-hidden="true">→</i></a>
 <a class="pro-link" href="report/{latest}/"><span class="eyebrow">レポート</span><b>障害福祉の事業所はどう変わったか（{E(LATEST_LABEL)}）</b><span>増え方、地域の差、入れ替わり、運営法人の変化を、国の公表データからまとめました。データが新しくなるたびに更新します。</span><i aria-hidden="true">→</i></a>
 {fresh_top}
+<a class="pro-link aki-link" href="{AKI_PATH}"><span class="eyebrow">グループホームの方へ（無料）</span><b>空き情報を載せませんか</b><span>空いている部屋の数や入居できる方を、ホームのページに載せられます。市区町村の一覧では「空きあり」の印つきで先頭に並びます。会員登録はいりません。</span><i aria-hidden="true">→</i></a>
 <section id="prefs"><h2>地域からさがす</h2><p class="sec-sub">都道府県を選ぶと、市区町村ごとの事業所の一覧へ進めます。数字は全サービスの延べ事業所数です。</p>{top_map}<div class="regions">{prefs_html}</div></section>
 <section class="data-zone"><div class="data-h"><span class="eyebrow">データで見る</span><h2>障害福祉の事業所は、いまも増えています</h2>
 <p class="sec-sub">全サービスの延べ事業所数の推移。{E(label(periods[first_i]))}から<b>{ratio:.2f}倍</b>になりました。初期の数字は、公表システムへの登録が行き渡る前のため少なめに出ている可能性があります。</p></div>
@@ -1213,7 +1215,6 @@ def build():
     build_contact()
     build_start(S, codes, latest)
     build_kit()
-    build_aki()
     build_about(codes)
     build_saved()
     build_reports(S, codes, periods)
@@ -1221,6 +1222,7 @@ def build():
 
     # ---------- 事業所ページ
     build_facilities(S, codes, periods, latest, new_nos)
+    build_aki()   # 事業所ページで集めたグループホームの一覧（AKI_GH）を使うので、事業所ページのあと
 
     draw_og_images()
 
@@ -1912,6 +1914,7 @@ def build_facilities(S, codes, periods, latest, new_nos):
         aki_sec = aki_box(rel, no) if GH in cs else ""
         if GH in cs:
             AKI_GH[no] = [name, place, tel]
+            AKI_PREF[no] = pi
         body = f"""<div class="fac-cols"><div class="fac-main">
 {aki_sec}
 {story_sec}
@@ -1938,6 +1941,14 @@ def build_facilities(S, codes, periods, latest, new_nos):
     # 空き情報のフォーム（aki/send.php）が、受け付けてよい事業所かを確かめる一覧
     (OUT / "aki").mkdir(parents=True, exist_ok=True)
     (OUT / "aki" / "gh.json").write_text(json.dumps(AKI_GH, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    by_pref = collections.defaultdict(list)
+    for no in sorted(AKI_GH, key=lambda x: AKI_GH[x][0]):
+        if no in AKI_PREF:
+            nm, place, _ = AKI_GH[no]
+            by_pref[AKI_PREF[no]].append([no, nm, place.removeprefix(PREFS[AKI_PREF[no]])])
+    (OUT / "aki" / "gh").mkdir(exist_ok=True)
+    for pi in range(len(PREFS)):
+        (OUT / "aki" / "gh" / f"{pi}.json").write_text(json.dumps(by_pref.get(pi, []), ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"空き情報を受け付けるグループホーム: {len(AKI_GH):,}")
     build_gone(S, codes, periods, latest, offs, names, near_html)
     muni_list = sorted({mk for c in codes for mk in S[c][latest]["muni"]})
@@ -3014,13 +3025,16 @@ def aki_box(rel, no):
 
 
 def aki_office_link(rel, no):
-    return (f'<p class="note aki-office">グループホームの方へ：<a href="{rel}{AKI_PATH}?f={E(no)}" rel="nofollow">このホームの空き情報を載せる（無料）</a>。'
-            f'空いている部屋の数や入居できる方を、このページに載せられます。</p>')
+    """事業所ページの、ホームの方への案内（空き情報が載っているときは assets/aki.js が隠す）。"""
+    return (f'<div class="aki-cta" id="aki-cta"><div><span class="eyebrow">このホームの方へ（無料）</span><b>空き情報を載せませんか</b>'
+            f'<span>空いている部屋の数や入居できる方を、このページのいちばん上に載せられます。会員登録はいりません。</span></div>'
+            f'<a class="btn" href="{rel}{AKI_PATH}?f={E(no)}" rel="nofollow">空き情報を載せる</a></div>')
 
 
 def aki_cta(rel):
-    return (f'<p class="note aki-office">グループホームの方へ：空き情報を無料で載せられます。各ホームのページの「このホームの空き情報を載せる」からお送りください。'
-            f'載せたホームは、この一覧の先頭に「空きあり」の印つきで並びます。</p>')
+    return (f'<div class="aki-cta"><div><span class="eyebrow">グループホームの方へ（無料）</span><b>空き情報を載せると、この一覧の先頭に並びます</b>'
+            f'<span>「空きあり」の印がつき、入居先を探しているご家族や相談支援専門員の方の目にとまります。会員登録はいりません。</span></div>'
+            f'<a class="btn" href="{href(rel, AKI_PATH)}">くわしく見る・載せる</a></div>')
 
 
 def build_aki():
@@ -3029,15 +3043,41 @@ def build_aki():
     hero = f"""<div>
   {crumbs(rel, [("グループホームの空き情報を載せる", None)])}
   <div class="eyebrow" style="margin-top:12px">グループホームの方へ（無料）</div>
-  <h1>空き情報を載せる・更新する</h1>
-  <p class="lede">空いている部屋の数や、入居できる方を、{SITE_NAME}の事業所ページに載せられます。入居先を探しているご家族や、相談支援専門員の方に見てもらえます。費用はかかりません。</p>
+  <h1>グループホームの空き情報を、無料で載せませんか</h1>
+  <p class="lede">空いている部屋の数や、入居できる方を、{SITE_NAME}のホームのページに載せられます。入居先を探しているご家族や、相談支援専門員の方に届きます。費用も、会員登録もいりません。</p>
+  <p class="aki-hero-btn"><a class="btn sun" href="#aki-find">自分のホームをさがして載せる</a></p>
 </div>"""
     sexes = "".join(f'<label class="aki-opt"><input type="radio" name="sex" value="{E(x)}" required> {E(x)}</label>' for x in AKI_SEXES)
     types = "".join(f'<label class="aki-opt"><input type="checkbox" name="types[]" value="{E(x)}"> {E(x)}</label>' for x in AKI_TYPES)
     rooms = "".join(f'<option value="{n}">{n}室</option>' for n in range(1, 11)) + '<option value="11">11室以上</option>'
     body = f"""
-<section id="aki-none" hidden><h2>ホームを選んでください</h2>
-<p>グループホームの事業所ページにある「このホームの空き情報を載せる」から開いてください。ホームは<a href="{rel}#search">検索</a>で見つけられます。</p></section>
+<div id="aki-land">
+<section><h2>空き情報を載せると</h2><div class="aki-merits">
+  <div><b>探している人の目にとまる</b><span>ホームのページのいちばん上に「空きあり　○室」と、入居できる方・受け入れる障害・費用のめやすが出ます。</span></div>
+  <div><b>一覧の先頭に並ぶ</b><span>市区町村のグループホームの一覧で「空きあり」の印がつき、先頭に並びます。「空きあり」だけにしぼりこむこともできます。</span></div>
+  <div><b>無料・登録なし・すぐ更新</b><span>入力は3分ほど。満室になったら「いまは空きなし」で送り直すだけです。前に送った内容が入った状態で始まります。</span></div>
+</div></section>
+<section><h2>載せるまでの流れ</h2><ol class="aki-steps">
+  <li><b>ホームをさがす</b><span>下の「自分のホームをさがす」で、都道府県とホームの名前から選びます。</span></li>
+  <li><b>空き情報を入力して送る</b><span>空いている部屋の数、入居できる方、受け入れる障害などを入れて送ります。</span></li>
+  <li><b>{SITE_NAME}が確かめて載せる</b><span>運営者が内容を確かめてから載せます。はじめてのホームには、なりすましを防ぐため、公表されている電話番号へ確認のお電話をすることがあります。</span></li>
+</ol></section>
+<section id="aki-find" class="aki-find"><h2>自分のホームをさがす</h2>
+<p class="sec-sub">国の公表データ（WAM NET）に載っている、全国{len(AKI_GH):,}か所のグループホームから選べます。</p>
+<div class="aki-find-form"><label><span>都道府県</span><select id="aki-pref"><option value="">選んでください</option>{"".join(f'<option value="{i}">{E(p)}</option>' for i, p in enumerate(PREFS))}</select></label>
+<label><span>ホームの名前・市区町村（一部でも）</span><input id="aki-q" type="search" placeholder="例：さくら、苫小牧市"></label></div>
+<p class="note" id="aki-find-msg" aria-live="polite"></p>
+<ul class="aki-results" id="aki-results"></ul>
+<p class="note">見つからないときは、事業所番号（10けた）を入れてもさがせます。それでも見つからないときは、公表データにまだ載っていない可能性があります。<a href="{rel}contact/">お問い合わせ</a>からお知らせください。</p></section>
+<section><h2>よくあるご質問</h2><div class="faq">
+  <details><summary>本当に無料ですか？</summary><p>はい、無料です。会員登録やログインもいりません。</p></details>
+  <details><summary>満室になったら、どうすればいいですか？</summary><p>同じ手順で、「いまは空きなし（満室）」を選んで送ってください。ページに「いまは空きなし」と出ます。ご家族が問い合わせ先をしぼりやすくなります。</p></details>
+  <details><summary>どれくらいで載りますか？</summary><p>運営者が確かめてから載せるので、数日かかることがあります。載せたら、入力されたメールアドレスにお知らせします。</p></details>
+  <details><summary>しばらく更新しないと、どうなりますか？</summary><p>60日たつと「いまの状況とちがう可能性があります」と出て、120日たつと表示されなくなります。空き状況が変わったときに送り直してください。</p></details>
+  <details><summary>載せるのをやめたいときは？</summary><p><a href="{rel}contact/">お問い合わせ</a>から、ホームの名前を書いてお知らせください。すぐに外します。</p></details>
+  <details><summary>法人でいくつもホームがあります</summary><p>ホーム（事業所番号）ごとに送ってください。ホームのページの「空き情報を載せる」からも開けます。</p></details>
+</div></section>
+</div>
 <section id="aki-form-sec" hidden><h2>入力してください</h2>
 <p class="kit-name">ホーム：<b id="aki-name"></b>（事業所番号 <span id="aki-no"></span>）</p>
 <p class="callout" id="aki-now" hidden></p>
@@ -3073,8 +3113,43 @@ def build_aki():
     script = """<script>
 (function () {
   var $ = function (id) { return document.getElementById(id); };
+  // 入口：都道府県ごとの一覧（gh/<番号>.json）から、名前・市区町村・事業所番号でさがす
+  function findHome() {
+    var pref = $("aki-pref"), q = $("aki-q"), out = $("aki-results"), msg = $("aki-find-msg"), cache = {}, list = null;
+    var norm = function (s) { return (s || "").normalize("NFKC").toLowerCase().replace(/[\\s　]/g, ""); };
+    function show() {
+      out.textContent = "";
+      if (!list) { msg.textContent = pref.value === "" ? "都道府県を選んでください。" : "読みこんでいます…"; return; }
+      var w = norm(q.value), hits = list.filter(function (x) { return !w || norm(x[1] + x[2]).indexOf(w) >= 0 || x[0] === w; });
+      msg.textContent = hits.length ? hits.length + "か所" + (hits.length > 50 ? "（はじめの50か所を出しています。名前を入れてしぼりこんでください）" : "") : "見つかりませんでした。";
+      hits.slice(0, 50).forEach(function (x) {
+        var li = document.createElement("li"), a = document.createElement("a"), b = document.createElement("b"), sp = document.createElement("span"), go = document.createElement("i");
+        a.href = "?f=" + encodeURIComponent(x[0]);
+        b.textContent = x[1]; sp.textContent = x[2] + "　事業所番号 " + x[0]; go.textContent = "このホームで載せる →";
+        a.append(b, sp, go); li.append(a); out.append(li);
+      });
+    }
+    function load() {
+      var k = pref.value;
+      list = null;
+      if (k === "") { show(); return; }
+      if (cache[k]) { list = cache[k]; show(); return; }
+      show();
+      fetch("gh/" + k + ".json").then(function (r) { return r.json(); }).then(function (d) { cache[k] = d; if (pref.value === k) { list = d; show(); } })
+        .catch(function () { msg.textContent = "読みこめませんでした。時間をおいてお試しください。"; });
+    }
+    pref.addEventListener("change", load);
+    q.addEventListener("input", function () {
+      // 事業所番号（10けた）なら、都道府県（先頭2けた）を選んでおく
+      var v = norm(q.value);
+      if (/^\\d{10}$/.test(v) && +v.slice(0, 2) >= 1 && +v.slice(0, 2) <= 47 && pref.value !== String(+v.slice(0, 2) - 1)) { pref.value = String(+v.slice(0, 2) - 1); load(); return; }
+      show();
+    });
+    if (pref.value !== "") load(); else show();
+  }
   var no = new URLSearchParams(location.search).get("f") || "";
-  if (!/^[0-9A-Za-z]{1,20}$/.test(no)) { $("aki-none").hidden = false; return; }
+  if (!/^[0-9A-Za-z]{1,20}$/.test(no)) { findHome(); return; }
+  $("aki-land").hidden = true;
   var f = $("aki-form"), t0 = Date.now();
   f.elements.f.value = no;
   $("aki-no").textContent = no;
@@ -3100,10 +3175,10 @@ def build_aki():
   // 事業所ページから名前を読み、グループホームかを確かめる
   fetch("../f/" + no + "/", { cache: "no-cache" }).then(function (r) { return r.ok ? r.text() : ""; }).then(function (t) {
     var m = t.match(/<script type="application\\/json" id="fav-data">([\\s\\S]*?)<\\/script>/);
-    if (!m || t.indexOf('id="aki-box"') < 0) { $("aki-none").hidden = false; return; }
+    if (!m || t.indexOf('id="aki-box"') < 0) { $("aki-land").hidden = false; findHome(); return; }
     $("aki-name").textContent = JSON.parse(m[1]).name;
     $("aki-form-sec").hidden = false;
-  }).catch(function () { $("aki-none").hidden = false; });
+  }).catch(function () { $("aki-land").hidden = false; findHome(); });
   // いま載っている内容があれば、入力欄に入れておく（更新しやすいように）
   fetch("list.php", { cache: "no-cache" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
     var a = d && d.f && d.f[no];
@@ -3125,7 +3200,8 @@ def build_aki():
 })();
 </script>"""
     page(AKI_PATH, "グループホームの空き情報を載せる（無料）",
-         f"グループホームの空き状況を、{SITE_NAME}の事業所ページに無料で載せられます。", hero, body, script, noindex=True)
+         f"グループホームの空き状況（空室数・入居できる方・受け入れる障害・費用のめやす）を、{SITE_NAME}のホームのページに無料で載せられます。会員登録なし。入居先を探すご家族や相談支援専門員の方に届きます。",
+         hero, body, script)
     for n in ("common.php", "send.php", "ok.php", "list.php"):
         shutil.copy(ROOT / "site" / "aki" / n, OUT / AKI_PATH / n)
 

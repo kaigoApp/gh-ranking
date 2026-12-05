@@ -824,3 +824,37 @@ ul.plain { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
 .form-row { display: grid; gap: 20px; }
 @media (min-width: 700px) { .form-row { grid-template-columns: 1fr 1fr; } }
 .form.aki-form textarea { min-height: 7em; }
+
+/* 空き情報の入口（/aki/）と、事業所ページ・一覧の案内 */
+.aki-cta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; margin: 16px 0 0; padding: 16px 20px; border: 2px solid var(--brand); border-radius: var(--radius); background: var(--accent-soft); }
+.aki-cta[hidden] { display: none; }
+.aki-cta > div { display: grid; gap: 2px; flex: 1 1 280px; }
+.aki-cta .eyebrow { color: var(--accent); }
+.aki-cta b { font-family: var(--f-display); font-weight: 900; font-size: 18px; }
+.aki-cta span:not(.eyebrow) { font-size: 14px; color: var(--muted); }
+.aki-cta .btn { text-decoration: none; white-space: nowrap; }
+.aki-link { background: var(--sun-soft); }
+.aki-hero-btn { margin: 18px 0 0; }
+.btn.sun { background: var(--sun); color: #3a2a00; text-decoration: none; display: inline-block; }
+.aki-merits { display: grid; gap: 12px; }
+@media (min-width: 760px) { .aki-merits { grid-template-columns: repeat(3, 1fr); } }
+.aki-merits > div { display: grid; gap: 6px; align-content: start; padding: 16px 18px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.aki-merits b { font-size: 17px; color: var(--accent); }
+.aki-merits span { font-size: 14px; }
+.aki-steps { counter-reset: s; list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.aki-steps li { counter-increment: s; display: grid; grid-template-columns: 40px 1fr; column-gap: 12px; }
+.aki-steps li::before { content: counter(s); grid-row: span 2; width: 36px; height: 36px; border-radius: 50%; background: var(--brand); color: var(--on-brand); display: grid; place-items: center; font-weight: 700; font-family: var(--f-num); font-size: 18px; }
+.aki-steps span { font-size: 14px; color: var(--muted); }
+.aki-find { background: var(--sun-soft); border-radius: calc(var(--radius) + 6px); padding: 24px clamp(16px, 3vw, 28px); }
+.aki-find-form { display: grid; gap: 14px; }
+@media (min-width: 760px) { .aki-find-form { grid-template-columns: 220px 1fr; } }
+.aki-find-form label { display: grid; gap: 6px; font-weight: 700; }
+.aki-find-form select, .aki-find-form input { font: inherit; font-size: 17px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--fg); width: 100%; box-sizing: border-box; }
+.aki-results { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 8px; }
+.aki-results a { display: grid; gap: 2px; padding: 12px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; text-decoration: none; color: var(--fg); }
+.aki-results a span { font-size: 13px; color: var(--muted); }
+.aki-results a i { font-style: normal; font-size: 14px; font-weight: 700; color: var(--accent); }
+.aki-results a:hover { border-color: var(--brand); }
+.faq details { border-bottom: 1px solid var(--line); padding: 12px 0; }
+.faq summary { font-weight: 700; cursor: pointer; }
+.faq p { margin: 8px 0 0; }

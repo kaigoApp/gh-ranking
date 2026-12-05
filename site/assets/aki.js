@@ -42,6 +42,8 @@
     }
     if (old) box.querySelector('.aki-body').append(el('p', 'aki-old', `${OLD_DAYS}日以上、更新されていません。いまの状況とちがう可能性があります。`));
     box.classList.add(a.status === 'open' ? 'is-open' : 'is-full');
+    const cta = document.getElementById('aki-cta');   // 「空き情報を載せませんか」の案内は、載っていれば出さない
+    if (cta) cta.hidden = true;
     box.hidden = false;
     if (window.gtag) gtag('event', 'aki_view', { status: a.status });
   }
