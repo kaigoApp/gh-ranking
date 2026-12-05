@@ -788,14 +788,29 @@ def build():
     titles = {pi: f"{PREFS[pi]} {pref_total[latest][pi]:,}件（1年で{rates[pi]:+.1f}%）" if rates[pi] is not None else PREFS[pi] for pi in range(47)}
     links = {pi: href("", f"p/{PREF_SLUGS[pi]}/") for pi in range(47)}
     rv = [v for v in rates.values() if v is not None]
+    # トップの帯：見出しがせり上がり、数字が数え上がり、下に「この1年でできたグループホーム」の数が流れる（assets/motion.js）
+    n_new = sum(len(v) for v in new_nos.values())
+    ticker = ""
+    if GH in S and FRESH:
+        fc_t = collections.Counter(S[GH][latest]["offices"][no]["p"] for no in FRESH)
+        def t_items(hidden):
+            att = ' tabindex="-1"' if hidden else ""
+            return ('<span class="lead">この1年でできたグループホーム</span>'
+                    + "".join(f'<a href="{href("", ps_path(pi, GH))}#fresh"{att}>{PREFS[pi]}<b>{fc_t[pi]:,}</b></a>' for pi in range(47) if fc_t.get(pi)))
+        ticker = (f'<div class="ticker"><div class="row"><div class="set">{t_items(False)}</div>'
+                  f'<div class="set" aria-hidden="true">{t_items(True)}</div></div></div>')
     hero = f"""<div class="hero-copy">
   <div class="eyebrow">全国 {len(all_munis):,} の市区町村　{len(codes)} 種類のサービス</div>
-  <h1>地元の障害福祉を、<br>ちゃんと見つける。</h1>
+  <h1><span class="ln"><span>地元の障害福祉を、</span></span><span class="ln"><span><em>ちゃんと見つける。</em></span></span></h1>
   <p class="lede">グループホーム、就労支援、放課後等デイサービスまで。国の公表データをもとに、全国{tot:,}か所の事業所を地域とサービスからさがせます。</p>
   {SEARCH_FORM}
   <a class="map-jump" href="#map"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5l5-2 5 2 5-2v12l-5 2-5-2-5 2z M7.5 3v12 M12.5 5v12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>地図からさがす</a>
 </div>
-<span class="photo-note" aria-hidden="true">写真はイメージです</span>"""
+<div class="bignum">
+  <div><b data-count="{tot}">{tot:,}</b><span>全国の事業所（延べ）</span></div>
+  <div><b data-count="{len(all_munis)}">{len(all_munis):,}</b><span>市区町村</span></div>
+  <div><b data-count="{n_new}">{n_new:,}</b><span>この半年に新しく載った事業所</span></div>
+</div>{ticker}"""
     top_map = f"""<div class="top-map" id="map">
   <div class="map-h"><b>地図からさがす</b><span>色が濃いほど、この1年で事業所が増えた都道府県</span></div>
   {tilemap(rates, links, titles, "都道府県を押すと、その地域のページへ移ります。", f"{min(rv):+.1f}%", f"{max(rv):+.1f}%")}
@@ -855,7 +870,7 @@ def build():
 <div class="table-wrap"><table><thead><tr><th class="r">順位</th><th>市区町村</th><th class="r">事業所数</th><th class="r">半年の増減</th></tr></thead><tbody>{inc_rows}</tbody></table></div></div>
 </section>"""
     page("", f"{SITE_NAME}｜{TAGLINE}", f"全国の障害福祉サービス事業所（{LATEST_LABEL}時点 {tot:,}件）を、グループホーム・就労支援・放課後等デイなどサービス別、都道府県・市区町村別にさがせます。国の公表データから自動更新。",
-         hero, body, '<script src="assets/search.js" defer></script>', split=True, band="photo",
+         hero, body, '<script src="assets/search.js" defer></script><script src="assets/motion.js" defer></script>', split=True, band="motion",
          og=og_image("top", "全国の障害福祉サービス", "地元の障害福祉を、ちゃんと見つける。", tot, "か所",
                      [f"{len(codes)}種類のサービス", f"{len(all_munis):,}の市区町村", "地域と目的からさがせます"]))
 
