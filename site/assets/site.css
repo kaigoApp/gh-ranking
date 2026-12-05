@@ -769,3 +769,9 @@ ul.plain { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
 .form label.chk { display: flex; gap: 10px; align-items: center; font-weight: 400; }
 .form label.chk input { width: 22px; height: 22px; flex: none; margin: 0; accent-color: var(--brand); }
 #dl-form > label { align-content: start; }
+
+/* 障害福祉のニュース（/news/） */
+.news-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 14px; }
+.news-item { border-left: 3px solid var(--line, #d6dedd); padding: 2px 0 2px 12px; }
+.news-item h3 { font-size: 16px; margin: 2px 0 4px; line-height: 1.5; }
+.news-item p { margin: 4px 0 0; max-width: 46em; }

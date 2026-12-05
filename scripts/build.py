@@ -563,7 +563,7 @@ def page(path: str, title: str, desc: str, hero: str, body: str, scripts: str = 
 <footer class="site-foot"><div class="container">
   <div class="foot-brand">{LOGO}<div><b>{SITE_NAME}</b><span>{TAGLINE}。全国の障害福祉サービスの事業所を、国の公表データからまとめています。</span></div></div>
   <div>出典：独立行政法人福祉医療機構 <a href="https://www.wam.go.jp/content/wamnet/pcpub/top/sfkopendata/">WAM NET「障害福祉サービス等情報公表システムデータのオープンデータ」</a>を加工して作成。最新データ：{E(LATEST_LABEL)}時点。</div>
-  <div><a href="{rel}about/">運営者について</a>　<a href="{rel}report/">レポート</a>　<a href="{rel}contact/">お問い合わせ</a>　<a href="{rel}privacy/">プライバシーとアクセス解析について</a></div>
+  <div><a href="{rel}about/">運営者について</a>　<a href="{rel}report/">レポート</a>　<a href="{rel}news/">障害福祉のニュース</a>　<a href="{rel}contact/">お問い合わせ</a>　<a href="{rel}privacy/">プライバシーとアクセス解析について</a></div>
   <div>事業所数は事業所番号の数です。1つの事業所が複数のサービスを行う場合は、サービスごとに数えています（延べ数）。新規掲載・掲載終了は公表システムへの掲載の有無で判定しており、実際の開設・廃止日とは一致しない場合があります。</div>
 </div></footer>
 <a class="saved-fab noprint" id="saved-fab" href="{rel}saved/" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1.8l2.5 5.2 5.7.8-4.1 4 1 5.6L10 14.7l-5.1 2.7 1-5.6-4.1-4 5.7-.8z" fill="currentColor"/></svg>保存した事業所<b id="saved-n">0</b></a>
@@ -1194,6 +1194,7 @@ def build():
     build_start(S, codes, latest)
     build_kit()
     build_about(codes)
+    build_news()
     build_saved()
     build_reports(S, codes, periods)
     build_guides(S, codes, periods)
@@ -2577,6 +2578,69 @@ def build_about(codes):
 <p>掲載内容のまちがいにお気づきの場合は、<a href="{rel}contact/">お問い合わせ</a>からお知らせください。確認のうえ訂正します。個人情報やアクセス解析の扱いは<a href="{rel}privacy/">プライバシーとアクセス解析について</a>をご覧ください。</p></section>"""
     page("about/", "運営者について",
          f"{SITE_NAME}（{TAGLINE}）の運営者、サイトを作った理由、掲載している情報の出どころについて。", hero, body)
+
+
+NEWS = ROOT / "data" / "news" / "news.json"
+
+
+def build_news():
+    """障害福祉のニュース。data/news/news.json（毎朝の定期タスクが足す）から /news/ と月ごとの /news/<YYYY-MM>/ を作る。
+    1件は {"date","title","source","url","summary","point"}。記事の転載はせず、見出し・自分の言葉の要約・ひとこと解説・元記事へのリンクだけを載せる。"""
+    try:
+        items = json.loads(NEWS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        items = []
+    items = sorted((i for i in items if i.get("date") and i.get("title") and i.get("url")),
+                   key=lambda i: (i["date"], i.get("title", "")), reverse=True)
+    months = sorted({i["date"][:7] for i in items}, reverse=True)
+
+    def card(i):
+        point = f'<p><b>ひとこと：</b>{E(i["point"])}</p>' if i.get("point") else ""
+        return f"""<li class="news-item"><div class="note">{E(i["date"])}　{E(i.get("source", ""))}</div>
+<h3><a href="{E(i["url"])}" rel="noopener" target="_blank">{E(i["title"])}</a></h3>
+<p>{E(i.get("summary", ""))}</p>{point}</li>"""
+
+    def listing(rows):
+        out, day = [], None
+        for i in rows:
+            if i["date"] != day:
+                if day:
+                    out.append("</ul></section>")
+                day = i["date"]
+                out.append(f'<section><h2>{E(day)}</h2><ul class="news-list">')
+            out.append(card(i))
+        if day:
+            out.append("</ul></section>")
+        return "".join(out)
+
+    def month_links(rel):
+        if not months:
+            return ""
+        links = "　".join(f'<a href="{rel}news/{m}/">{m[:4]}年{int(m[5:])}月</a>' for m in months)
+        return f"<section><h2>月ごとのニュース</h2><p>{links}</p></section>"
+
+    about = """<section><h2>このページについて</h2><p>厚生労働省やこども家庭庁の発表、福祉の専門紙などから、障害福祉に関わるニュースを毎朝えらんで、要点とひとこと解説をつけています。くわしい内容は、それぞれの元の記事・資料をご覧ください。</p></section>"""
+    rel = "../"
+    hero = f"""<div>
+  {crumbs(rel, [("障害福祉のニュース", None)])}
+  <div class="eyebrow" style="margin-top:12px">毎朝更新</div>
+  <h1>障害福祉のニュース</h1>
+  <p class="lede">制度の改正や報酬、行政の発表など、障害福祉の大事な動きを毎朝まとめています。事業所の方、ご本人・ご家族、相談支援の方に関わるポイントをひとことで。</p>
+</div>"""
+    recent = items[:40]
+    body = (listing(recent) if recent else "<section><h2>準備中です</h2><p>まもなく毎朝のニュースを載せはじめます。</p></section>") + month_links(rel) + about
+    page("news/", "障害福祉のニュース（毎朝更新）",
+         "障害福祉の制度改正・報酬・行政の発表などのニュースを毎朝まとめ、要点とひとこと解説をつけています。", hero, body)
+    for m in months:
+        rel = "../../"
+        label_m = f"{m[:4]}年{int(m[5:])}月"
+        hero = f"""<div>
+  {crumbs(rel, [("障害福祉のニュース", rel + "news/"), (label_m, None)])}
+  <h1>障害福祉のニュース　{label_m}</h1>
+</div>"""
+        page(f"news/{m}/", f"障害福祉のニュース {label_m}",
+             f"{label_m}の障害福祉のニュースのまとめ。", hero,
+             listing([i for i in items if i["date"].startswith(m)]) + month_links(rel))
 
 
 def build_privacy():
