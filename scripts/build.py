@@ -868,7 +868,7 @@ def build():
 <a class="pro-link" href="data/"><span class="eyebrow">お仕事で使う方へ</span><b>地域ごとのくらべ表と、ダウンロードできるデータ</b><span>事業所の運営・相談支援・自治体の計画づくりに。市区町村ごとの事業所数と増え方、半年間に新しく載った事業所の一覧を、Excel で開けるファイルでも配っています。</span><i aria-hidden="true">→</i></a>
 <a class="pro-link" href="report/{latest}/"><span class="eyebrow">レポート</span><b>障害福祉の事業所はどう変わったか（{E(LATEST_LABEL)}）</b><span>増え方、地域の差、入れ替わり、運営法人の変化を、国の公表データからまとめました。データが新しくなるたびに更新します。</span><i aria-hidden="true">→</i></a>
 {fresh_top}
-<a class="pro-link aki-link" href="{AKI_PATH}"><span class="eyebrow">グループホームの方へ（無料）</span><b>空き情報を載せませんか</b><span>空いている部屋の数や入居できる方を、ホームのページに載せられます。市区町村の一覧では「空きあり」の印つきで先頭に並びます。会員登録はいりません。</span><i aria-hidden="true">→</i></a>
+<a class="pro-link aki-link" href="{AKI_PATH}"><span class="eyebrow">グループホームの運営者・事業者の方へ（無料）</span><b>空き情報を載せませんか</b><span>空いている部屋の数や入居できる方を、ホームのページに載せられます。市区町村の一覧では「空きあり」の印つきで先頭に並びます。会員登録はいりません。</span><i aria-hidden="true">→</i></a>
 <section id="prefs"><h2>地域からさがす</h2><p class="sec-sub">都道府県を選ぶと、市区町村ごとの事業所の一覧へ進めます。数字は全サービスの延べ事業所数です。</p>{top_map}<div class="regions">{prefs_html}</div></section>
 <section class="data-zone"><div class="data-h"><span class="eyebrow">データで見る</span><h2>障害福祉の事業所は、いまも増えています</h2>
 <p class="sec-sub">全サービスの延べ事業所数の推移。{E(label(periods[first_i]))}から<b>{ratio:.2f}倍</b>になりました。初期の数字は、公表システムへの登録が行き渡る前のため少なめに出ている可能性があります。</p></div>
@@ -3021,18 +3021,18 @@ def aki_box(rel, no):
     """事業所ページの空き情報の欄。中身は assets/aki.js が aki/list.php から入れる（届いていなければ出さない）。"""
     return (f'<section class="aki-box" id="aki-box" data-f="{E(no)}" hidden><h2>空き情報</h2><div class="aki-body"></div>'
             f'<p class="note">事業所から届いた情報を、{SITE_NAME}が確かめて載せています。空き状況はすぐに変わるので、見学や入居の前に電話で確かめてください。'
-            f'<a href="{rel}{AKI_PATH}?f={E(no)}" rel="nofollow">事業所の方：空き情報を更新する</a></p></section>')
+            f'<a href="{rel}{AKI_PATH}?f={E(no)}" rel="nofollow">運営者・事業者の方：空き情報を更新する</a></p></section>')
 
 
 def aki_office_link(rel, no):
     """事業所ページの、ホームの方への案内（空き情報が載っているときは assets/aki.js が隠す）。"""
-    return (f'<div class="aki-cta" id="aki-cta"><div><span class="eyebrow">このホームの方へ（無料）</span><b>空き情報を載せませんか</b>'
+    return (f'<div class="aki-cta" id="aki-cta"><div><span class="eyebrow">このホームの運営者・事業者の方へ（無料）</span><b>空き情報を載せませんか</b>'
             f'<span>空いている部屋の数や入居できる方を、このページのいちばん上に載せられます。会員登録はいりません。</span></div>'
             f'<a class="btn" href="{rel}{AKI_PATH}?f={E(no)}" rel="nofollow">空き情報を載せる</a></div>')
 
 
 def aki_cta(rel):
-    return (f'<div class="aki-cta"><div><span class="eyebrow">グループホームの方へ（無料）</span><b>空き情報を載せると、この一覧の先頭に並びます</b>'
+    return (f'<div class="aki-cta"><div><span class="eyebrow">グループホームの運営者・事業者の方へ（無料）</span><b>空き情報を載せると、この一覧の先頭に並びます</b>'
             f'<span>「空きあり」の印がつき、入居先を探しているご家族や相談支援専門員の方の目にとまります。会員登録はいりません。</span></div>'
             f'<a class="btn" href="{href(rel, AKI_PATH)}">くわしく見る・載せる</a></div>')
 
@@ -3042,7 +3042,7 @@ def build_aki():
     rel = "../"
     hero = f"""<div>
   {crumbs(rel, [("グループホームの空き情報を載せる", None)])}
-  <div class="eyebrow" style="margin-top:12px">グループホームの方へ（無料）</div>
+  <div class="eyebrow" style="margin-top:12px">グループホームの運営者・事業者の方へ（無料）</div>
   <h1>グループホームの空き情報を、無料で載せませんか</h1>
   <p class="lede">空いている部屋の数や、入居できる方を、{SITE_NAME}のホームのページに載せられます。入居先を探しているご家族や、相談支援専門員の方に届きます。費用も、会員登録もいりません。</p>
   <p class="aki-hero-btn"><a class="btn sun" href="#aki-find">自分のホームをさがして載せる</a></p>
