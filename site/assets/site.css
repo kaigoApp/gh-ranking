@@ -770,6 +770,7 @@ ul.plain { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
 .mv .band.motion .hero-copy > :nth-child(3) { animation-delay: .55s; }
 .mv .band.motion .hero-copy > :nth-child(4) { animation-delay: .75s; }
 .mv .band.motion .hero-copy > :nth-child(5) { animation-delay: .95s; }
+.mv .band.motion .hero-copy > :nth-child(6) { animation-delay: 1.15s; }
 .mv .bignum > div:nth-child(1) { animation-delay: .5s; } .mv .bignum > div:nth-child(2) { animation-delay: .7s; } .mv .bignum > div:nth-child(3) { animation-delay: .9s; }
 .mv .band.motion .hero-copy h1 .ln > span { transform: translateY(105%); animation: mv-line 1s cubic-bezier(.2,.8,.2,1) forwards; }
 .mv .band.motion .hero-copy h1 .ln:nth-child(2) > span { animation-delay: .18s; }
@@ -790,6 +791,12 @@ ul.plain { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
 .map-jump { display: inline-flex; align-items: center; gap: 8px; margin-top: 14px; padding: 10px 18px; border-radius: 999px; background: var(--surface); color: var(--accent) !important; font-weight: 700; font-size: 15px; text-decoration: none; border: 1px solid var(--line); box-shadow: 0 4px 14px rgb(12 71 70 / .08); }
 .map-jump svg { width: 20px; height: 20px; }
 .map-jump:hover { border-color: var(--brand); }
+/* トップの最初の画面：グループホームの運営者・事業者向けの空き情報の案内（利用者向けの検索より目立たせない） */
+.aki-hero { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; width: fit-content; max-width: 100%; margin-top: 14px; padding: 10px 40px 10px 16px; position: relative; border-radius: 12px; background: var(--sun-soft); border-left: 4px solid var(--sun); color: var(--fg); text-decoration: none; }
+.aki-hero span { font-size: 13px; color: var(--muted); }
+.aki-hero b { font-size: 15px; }
+.aki-hero i { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); font-style: normal; color: var(--accent); }
+.aki-hero:hover { filter: brightness(.98); }
 #map { scroll-margin-top: 80px; }
 /* 地域レポートの受け取りフォーム（/report/area/） */
 .form fieldset.chks { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; min-width: 0; }

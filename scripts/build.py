@@ -811,6 +811,7 @@ def build():
   <p class="lede">グループホーム、就労支援、放課後等デイサービスまで。国の公表データをもとに、全国{tot:,}か所の事業所を地域とサービスからさがせます。</p>
   {SEARCH_FORM}
   <a class="map-jump" href="#map"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5l5-2 5 2 5-2v12l-5 2-5-2-5 2z M7.5 3v12 M12.5 5v12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>地図からさがす</a>
+  <a class="aki-hero" href="{AKI_PATH}"><span>グループホームの運営者・事業者の方へ</span><b>空き情報を無料で載せられます</b><i aria-hidden="true">→</i></a>
 </div>
 <div class="bignum">
   <div><b data-count="{tot}">{tot:,}</b><span>全国の事業所（延べ）</span></div>
