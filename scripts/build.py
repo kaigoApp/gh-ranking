@@ -3203,7 +3203,7 @@ def build_aki():
     page(AKI_PATH, "グループホームの空き情報を載せる（無料）",
          f"グループホームの空き状況（空室数・入居できる方・受け入れる障害・費用のめやす）を、{SITE_NAME}のホームのページに無料で載せられます。会員登録なし。入居先を探すご家族や相談支援専門員の方に届きます。",
          hero, body, script)
-    for n in ("common.php", "send.php", "ok.php", "list.php"):
+    for n in ("common.php", "send.php", "ok.php", "list.php", "stop.php"):
         shutil.copy(ROOT / "site" / "aki" / n, OUT / AKI_PATH / n)
 
     rel = "../../"
