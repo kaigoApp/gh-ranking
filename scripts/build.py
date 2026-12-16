@@ -1231,7 +1231,7 @@ def build():
     # ---------- 事業所ページ
     build_facilities(S, codes, periods, latest, new_nos)
     build_aki()   # 事業所ページで集めたグループホームの一覧（AKI_GH）を使うので、事業所ページのあと
-    jobs.build(page, crumbs, fac_path, SITE_URL, SITE_NAME)   # 求人ページ（scripts/jobs.py）。事業所ページへのリンクを使うので、事業所ページのあと
+    jobs.build(page, crumbs, PAGES, SITE_NAME)   # 求人（scripts/jobs.py）。事業所の方が自分で送り、運営者が確かめて載せる（PHP は site/kyujin/）
 
     draw_og_images()
 
@@ -1908,7 +1908,8 @@ def build_facilities(S, codes, periods, latest, new_nos):
                           '<div class="around-tiles">' + "".join(f'<div><span>{E(t)}</span><b class="tnum">{v}</b><i>{u}</i></div>' for t, v, u in tiles) + '</div>'
                           f'<p class="around-links">{more}<a href="{rel}kit/?f={E(no)}" rel="nofollow">このページを紹介する（QRコード・バナー）</a></p></section>')
         report = (f'<p class="note fix-link">情報がまちがっているときは、<a href="{rel}contact/?f={E(no)}&amp;fn={urllib.parse.quote(name)}" rel="nofollow">まちがいを知らせる</a>から教えてください。'
-                  f'確かめて、このサイトの表示を直します。</p>')
+                  f'確かめて、このサイトの表示を直します。</p>'
+                  + jobs.fac_link(rel, no))
         corp_more_note = f'<p class="note">ほか{corp_more}件は<a href="{href(rel, corp_path(o["corp_key"]))}">法人のページ</a>へ。</p>' if corp_more > 0 and corp_path(o["corp_key"]) else (f'<p class="note">ほか{corp_more}件。</p>' if corp_more > 0 else "")
         near3 = len(near.find(m, *here, k=10 ** 6, skip={no}, max_km=3.0)) if here else None
         fac_story = story.fac_story(

@@ -1,264 +1,212 @@
-"""求人ページ（/kyujin/ と /kyujin/<番号>/）を作る。
+"""障害福祉の求人（/kyujin/）。事業所の方が自分で求人を送り、運営者が確かめてから載せる。
 
-求人は data/jobs/<番号>.json に1件ずつ書く。書き方は data/jobs/README.md、ひな形は data/jobs/_template.json。
-ファイル名がそのまま URL になる（英数字とハイフンだけ。「_」で始まるファイルは読まない）。
+しくみは空き情報（site/aki/）と同じで、エックスサーバーの PHP で動く（site/kyujin/）。
+  1. 事業所ページの「この事業所の求人を載せる（無料）」→ 登録フォーム（/kyujin/touroku/?f=事業所番号）
+  2. 送ると確認待ちとして保存し、運営者にメール（send.php）
+  3. 運営者がメールのリンクで「公開する」（ok.php）→ 一覧（/kyujin/）と求人ページ（/kyujin/j/?id=）にすぐ出る
+  4. 掲載期間（30・60・90日）が過ぎると自動で出なくなる。事業所は届いたメールのリンクでいつでも取り下げられる
 
-ページには Google の求人の目印（JobPosting の構造化データ）を入れる。Google しごと検索と、
-ページを読みに来る求人検索（求人ボックス・スタンバイなど）が拾える形にするため。
+ここ（ビルド）で作るもの：
+- 一覧と求人ページの見た目の型（_list.tpl・j/_job.tpl）。ヘッダー・フッターをほかのページとそろえるため、page() で作って名前を変える。
+  中身は PHP が公開中の求人からその場で入れる。
+- 登録フォーム（/kyujin/touroku/）と受付のページ（/kyujin/touroku/thanks/）
+- site/kyujin/ の PHP を public/kyujin/ にコピー
 
 ジモふくは応募を受け付けない（求職者の情報を集めない）。応募は事業所へ直接してもらう。
 集めると職業安定法の「特定募集情報等提供事業」になり、届出が要るため。
-
-載せないもの（ページを作らないので、前に作ったページは公開のときに消える＝Google には 404 になる）：
-- "公開": false のもの
-- 掲載終了日を過ぎたもの
-- 必須の項目が欠けているもの（作るときに理由を表示する）
 """
 
-import datetime
 import html
-import json
 import pathlib
-import re
+import shutil
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-JOBS = ROOT / "data" / "jobs"
-JST = datetime.timezone(datetime.timedelta(hours=9))
+OUT = ROOT / "public"
+SRC = ROOT / "site" / "kyujin"
 E = html.escape
 
 KYUJIN = "kyujin/"
-ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,60}$")
+TOUROKU = KYUJIN + "touroku/"
+TOUROKU_LINK = "この事業所の求人を載せる（無料）"
 
-# 雇用形態 → Google の employmentType
-EMPLOYMENT = {"正社員": "FULL_TIME", "契約社員": "FULL_TIME", "パート": "PART_TIME", "アルバイト": "PART_TIME",
-              "業務委託": "CONTRACTOR", "派遣": "TEMPORARY"}
-# 給与の区分 → Google の unitText
-PAY_UNIT = {"時給": "HOUR", "日給": "DAY", "月給": "MONTH", "年俸": "YEAR"}
+# common.php と同じにする
+EMPLOYMENT = ["正社員", "契約社員", "パート・アルバイト"]
+PAY_UNIT = ["時給", "日給", "月給"]
+INSURANCE = ["雇用保険", "健康保険", "厚生年金", "労災保険"]
+SMOKING = ["屋内禁煙", "敷地内禁煙", "喫煙室あり（屋内）", "その他"]
+TERMS = [30, 60, 90]
 
-# 載せるのに必ず要る項目。職業安定法で、募集のときに示す労働条件（業務内容とその変更の範囲・契約期間・
-# 試用期間・就業場所とその変更の範囲・労働時間・休日・賃金・社会保険・受動喫煙対策・募集者）にあわせている。
-REQUIRED = ["職種", "雇用形態", "仕事内容", "業務内容の変更の範囲", "法人名", "勤務先の名前", "勤務地",
-            "就業場所の変更の範囲", "給与", "勤務時間", "休憩", "時間外労働", "休日", "契約期間", "試用期間",
-            "社会保険", "受動喫煙対策", "応募方法", "掲載開始日", "掲載終了日", "情報の更新日"]
-ADDR_REQUIRED = ["都道府県", "市区町村", "番地"]
+TPL = ("%%TITLE%%", "%%DESC%%", "%%HERO%%", "%%BODY%%")
 
 
-def _date(s):
-    return datetime.date.fromisoformat(str(s))
+def fac_link(rel: str, no: str) -> str:
+    """事業所ページに置く、求人の登録フォームへのリンク。"""
+    return (f'<p class="note fix-link"><a href="{rel}{TOUROKU}?f={E(no)}" rel="nofollow">{TOUROKU_LINK}</a>　'
+            '事業所の方へ。求人を無料で載せられます（会員登録なし）。</p>')
 
 
-def check(job_id, j, today):
-    """載せられないときは理由を返す。載せられるときは空。"""
-    if not ID_RE.match(job_id):
-        return "ファイル名は英小文字・数字・ハイフンだけにしてください"
-    if j.get("公開") is not True:
-        return "「公開」が true ではありません（下書き）"
-    miss = [k for k in REQUIRED if not j.get(k)]
-    miss += [f"勤務地の{k}" for k in ADDR_REQUIRED if not (j.get("勤務地") or {}).get(k)]
-    pay = j.get("給与") or {}
-    if pay and (pay.get("区分") not in PAY_UNIT or not pay.get("下限")):
-        miss.append("給与の区分（時給・日給・月給・年俸）と下限")
-    how = j.get("応募方法") or {}
-    if how and not (how.get("電話") or how.get("メール") or how.get("応募ページ")):
-        miss.append("応募方法の電話・メール・応募ページのどれか")
-    if j.get("雇用形態") and j["雇用形態"] not in EMPLOYMENT:
-        miss.append("雇用形態（" + "・".join(EMPLOYMENT) + "のどれか）")
-    if miss:
-        return "足りない項目：" + "、".join(miss)
-    try:
-        start, end, upd = _date(j["掲載開始日"]), _date(j["掲載終了日"]), _date(j["情報の更新日"])
-    except ValueError:
-        return "日付は 2027-01-31 の形で書いてください"
-    if start > today:
-        return f"掲載開始日（{start}）がまだ来ていません"
-    if end < today:
-        return f"掲載終了日（{end}）を過ぎました"
-    if end > start + datetime.timedelta(days=180):
-        return "掲載期間は180日以内にしてください（古い求人が残らないように）"
-    if upd > today:
-        return "情報の更新日が未来の日付です"
-    return ""
+def _template(page, path: str, name: str) -> None:
+    """page() で見た目の型を作り、PHP が読む名前（name）に変える。noindex で作るので sitemap には入らない（一覧は PHP が noindex を外す）。"""
+    page(path, *TPL, noindex=True)
+    (OUT / path / "index.html").replace(OUT / path / name)
 
 
-def load(today=None):
-    today = today or datetime.datetime.now(JST).date()
-    jobs = []
-    if not JOBS.exists():
-        return jobs
-    for f in sorted(JOBS.glob("*.json")):
-        if f.name.startswith("_"):
-            continue
-        try:
-            j = json.loads(f.read_text(encoding="utf-8"))
-        except ValueError as e:
-            print(f"求人 {f.name}: JSON の書き方がまちがっています（{e}）。載せません")
-            continue
-        why = check(f.stem, j, today)
-        if why:
-            print(f"求人 {f.name}: {why}。載せません")
-            continue
-        j["_id"] = f.stem
-        jobs.append(j)
-    return jobs
+def _lbl(text: str, inner: str, req: bool = True, cls: str = "", note: str = "") -> str:
+    tag = '<span class="req">必須</span>' if req else '<span class="opt">任意</span>'
+    note_html = f'<small class="note">{note}</small>' if note else ""
+    return f'<label{f" class={chr(34)}{cls}{chr(34)}" if cls else ""}><span>{text}{tag}</span>{inner}{note_html}</label>'
 
 
-def yen(n):
-    return f"{int(n):,}円"
+def _inp(name: str, maxlen: int, req: bool = True, ph: str = "", extra: str = "") -> str:
+    return (f'<input name="{name}" maxlength="{maxlen}"{" required" if req else ""}'
+            f'{f" placeholder={chr(34)}{E(ph)}{chr(34)}" if ph else ""}{extra}>')
 
 
-def pay_text(p):
-    lo, hi = p["下限"], p.get("上限")
-    s = f"{p['区分']} {yen(lo)}" + (f"〜{yen(hi)}" if hi and hi != lo else "")
-    return s
+def _ta(name: str, maxlen: int, req: bool = True, ph: str = "", rows: int = 4) -> str:
+    return (f'<textarea name="{name}" maxlength="{maxlen}" rows="{rows}"{" required" if req else ""}'
+            f'{f" placeholder={chr(34)}{E(ph)}{chr(34)}" if ph else ""}></textarea>')
 
 
-def addr_text(a):
-    return f"{a.get('郵便番号') and '〒' + a['郵便番号'] + ' ' or ''}{a['都道府県']}{a['市区町村']}{a['番地']}"
+def _radios(name: str, values, checked=None) -> str:
+    return "".join(f'<label class="aki-opt"><input type="radio" name="{name}" value="{E(str(v))}" required'
+                   f'{" checked" if v == checked else ""}> {E(str(v))}{"日" if isinstance(v, int) else ""}</label>' for v in values)
 
 
-def paras(text):
-    """改行で段落と行を分ける。"""
-    blocks = [b for b in re.split(r"\n\s*\n", str(text).strip()) if b.strip()]
-    return "".join("<p>" + "<br>".join(E(x) for x in b.split("\n")) + "</p>" for b in blocks)
-
-
-def rows(j):
-    """詳しい条件の表の行（見出し, 中身の HTML。どれも <p> で囲む）。"""
-    p = j["給与"]
-    pay = paras(pay_text(p)) + (paras(p["補足"]) if p.get("補足") else "")
-    out = [
-        ("職種", paras(j["職種"])),
-        ("雇用形態", paras(j["雇用形態"])),
-        ("仕事内容", paras(j["仕事内容"])),
-        ("業務内容の変更の範囲", paras(j["業務内容の変更の範囲"])),
-        ("給与", pay),
-        ("勤務地", paras(f"{j['勤務先の名前']}（{addr_text(j['勤務地'])}）")),
-        ("就業場所の変更の範囲", paras(j["就業場所の変更の範囲"])),
-        ("勤務時間", paras(j["勤務時間"])),
-        ("休憩", paras(j["休憩"])),
-        ("時間外労働", paras(j["時間外労働"])),
-        ("休日", paras(j["休日"])),
-        ("契約期間", paras(j["契約期間"])),
-    ]
-    if j.get("契約更新の上限"):
-        out.append(("契約更新の上限", paras(j["契約更新の上限"])))
-    out += [("試用期間", paras(j["試用期間"])), ("社会保険", paras(j["社会保険"])),
-            ("受動喫煙対策", paras(j["受動喫煙対策"]))]
-    for k in ("必要な資格・経験", "歓迎する資格・経験", "手当・待遇", "職場のようす"):
-        if j.get(k):
-            out.append((k, paras(j[k])))
-    out.append(("募集している法人", paras(j["法人名"])))
-    return out
-
-
-def apply_html(j):
-    how = j["応募方法"]
-    items = []
-    if how.get("電話"):
-        tel = re.sub(r"[^\d+]", "", how["電話"])
-        items.append(f'<li>電話：<a href="tel:{E(tel)}">{E(how["電話"])}</a>'
-                     + (f'（{E(how["担当"])}）' if how.get("担当") else "")
-                     + (f'　受付 {E(how["受付時間"])}' if how.get("受付時間") else "") + "</li>")
-    if how.get("メール"):
-        items.append(f'<li>メール：<a href="mailto:{E(how["メール"])}">{E(how["メール"])}</a></li>')
-    if how.get("応募ページ"):
-        items.append(f'<li>応募ページ：<a href="{E(how["応募ページ"])}" rel="nofollow">{E(how["応募ページ"])}</a></li>')
-    note = paras(how["補足"]) if how.get("補足") else ""
-    return (f'<section class="callout"><h2>応募・お問い合わせ</h2><p>この求人には、{E(j["法人名"])}へ直接ご連絡ください。</p>'
-            f'<ul>{"".join(items)}</ul>{note}'
-            '<p class="note">ジモふくは応募の受け付けや、事業所への取り次ぎはしていません。お名前などの個人情報をジモふくに送っていただく必要はありません。</p></section>')
-
-
-def description_html(j):
-    """Google に渡す説明文（HTML）。条件を全部入れる。"""
-    return "".join(f"<p><b>{E(k)}</b></p>{v}" for k, v in rows(j))
-
-
-def job_ld(j, url):
-    a, p = j["勤務地"], j["給与"]
-    value = {"@type": "QuantitativeValue", "unitText": PAY_UNIT[p["区分"]]}
-    if p.get("上限") and p["上限"] != p["下限"]:
-        value.update(minValue=p["下限"], maxValue=p["上限"])
-    else:
-        value["value"] = p["下限"]
-    org = {"@type": "Organization", "name": j["法人名"]}
-    if j.get("法人のホームページ"):
-        org["sameAs"] = j["法人のホームページ"]
-    address = {"@type": "PostalAddress", "addressCountry": "JP", "addressRegion": a["都道府県"],
-               "addressLocality": a["市区町村"], "streetAddress": a["番地"]}
-    if a.get("郵便番号"):
-        address["postalCode"] = a["郵便番号"]
-    data = {
-        "@context": "https://schema.org/", "@type": "JobPosting",
-        "title": j["職種"],
-        "description": description_html(j),
-        "datePosted": str(j["掲載開始日"]),
-        "validThrough": f"{j['掲載終了日']}T23:59:59+09:00",
-        "employmentType": EMPLOYMENT[j["雇用形態"]],
-        "hiringOrganization": org,
-        "jobLocation": {"@type": "Place", "address": address},
-        "baseSalary": {"@type": "MonetaryAmount", "currency": "JPY", "value": value},
-        "identifier": {"@type": "PropertyValue", "name": j["法人名"], "value": j["_id"]},
-        "directApply": False,
-        "url": url,
-    }
-    return '<script type="application/ld+json">' + json.dumps(data, ensure_ascii=False).replace("</", "<\\/") + "</script>"
-
-
-def build(page, crumbs, fac_path, site_url, site_name, today=None):
-    """build.py から呼ぶ。page と crumbs は build.py の関数をそのまま受け取る。求人が1件もなければ何も作らない。"""
-    jobs = load(today)
-    if not jobs:
-        print("求人ページ: 載せる求人はありません")
-        return 0
-    jobs.sort(key=lambda j: (j["勤務地"]["都道府県"], j["勤務地"]["市区町村"], str(j["情報の更新日"])), reverse=False)
-
-    # ---------- 1件ずつのページ
-    for j in jobs:
-        path = f"{KYUJIN}{j['_id']}/"
-        rel = "../../"
-        a = j["勤務地"]
-        place = a["市区町村"]
-        title = f"{j['職種']}（{j['雇用形態']}）{j['勤務先の名前']}｜{a['都道府県']}{place}の求人"
-        desc = (f"{a['都道府県']}{place}の{j['勤務先の名前']}の求人です。{j['職種']}・{j['雇用形態']}、"
-                f"{pay_text(j['給与'])}。応募は{j['法人名']}へ直接。")
-        fac = fac_path(j["事業所番号"]) if j.get("事業所番号") else None
-        fac_link = f'<p><a href="{rel}{fac}">{E(j["勤務先の名前"])}の事業所ページを見る</a></p>' if fac else ""
-        hero = f"""<div>
-  {crumbs(rel, [("福祉の求人", rel + KYUJIN), (j['職種'], None)])}
-  <div class="eyebrow" style="margin-top:12px">{E(a['都道府県'] + place)}・{E(j['雇用形態'])}</div>
-  <h1>{E(j['職種'])}</h1>
-  <p class="lede">{E(j['勤務先の名前'])}（{E(j['法人名'])}）・{E(pay_text(j['給与']))}</p>
-</div>"""
-        table = "".join(f'<tr><th scope="row">{E(k)}</th><td>{v}</td></tr>' for k, v in rows(j))
-        body = f"""{job_ld(j, site_url + '/' + path)}
-{apply_html(j)}
-<section><h2>募集の条件</h2>
-<div class="table-wrap"><table class="info"><tbody>{table}</tbody></table></div>
-<p class="note">情報の更新日：{E(str(j['情報の更新日']))}　掲載終了日：{E(str(j['掲載終了日']))}。内容は募集している法人から受け取ったもので、{E(site_name)}が雇用を約束するものではありません。条件は応募の前に法人へご確認ください。</p>
-{fac_link}</section>
-<section><h2>この求人について</h2>
-<p>まちがいや、すでに募集が終わっているなどお気づきのことがあれば、<a href="{rel}contact/">お問い合わせ</a>からお知らせください。確かめて直すか、取り下げます。</p></section>"""
-        page(path, title, desc, hero, body)
-
-    # ---------- 一覧
-    rel = "../"
-    items = []
-    for j in jobs:
-        a = j["勤務地"]
-        items.append(f'<li><a href="{j["_id"]}/"><b>{E(j["職種"])}</b></a>'
-                     f'<span>{E(j["勤務先の名前"])}・{E(a["都道府県"] + a["市区町村"])}・{E(j["雇用形態"])}・{E(pay_text(j["給与"]))}</span>'
-                     f'<span class="note">更新 {E(str(j["情報の更新日"]))}</span></li>')
+def build_form(page, crumbs, site_name: str) -> None:
+    rel = "../../"
     hero = f"""<div>
-  {crumbs(rel, [("福祉の求人", None)])}
-  <h1>障害福祉の求人</h1>
-  <p class="lede">障害福祉の事業所の求人を載せています。応募は、それぞれの事業所へ直接どうぞ。</p>
+  {crumbs(rel, [("障害福祉の求人", rel + KYUJIN), ("求人を載せる", None)])}
+  <div class="eyebrow" style="margin-top:12px">障害福祉の事業所の方へ（無料）</div>
+  <h1>障害福祉の求人を、無料で載せませんか</h1>
+  <p class="lede">{site_name}の求人ページに、事業所の求人を載せられます。Google の求人検索にも出やすい形で載せます。費用も、会員登録もいりません。</p>
 </div>"""
-    body = f"""<section><h2>いま載っている求人（{len(jobs)}件）</h2>
-<ul class="kyujin-list">{"".join(items)}</ul></section>
-<section><h2>事業所の方へ</h2>
-<p>障害福祉の事業所の求人を、{E(site_name)}に無料で載せられます。<a href="{rel}contact/">お問い合わせ</a>からご連絡ください。</p>
-<p class="note">{E(site_name)}は求人の情報を載せるだけで、応募の受け付けや、事業所への取り次ぎ・あっせんはしていません。</p></section>"""
-    page(KYUJIN, "障害福祉の求人", f"障害福祉の事業所の求人{len(jobs)}件。グループホームの世話人・生活支援員など。応募は事業所へ直接。", hero, body)
-    print(f"求人ページ: {len(jobs)}件")
-    return len(jobs)
+    ins = "".join(f'<label class="aki-opt"><input type="checkbox" name="insurance[]" value="{E(x)}"> {E(x)}</label>' for x in INSURANCE)
+    body = f"""
+<div id="job-land">
+<section><h2>載せるまでの流れ</h2><ol class="aki-steps">
+  <li><b>事業所ページを開く</b><span>{site_name}で自分の事業所をさがし、事業所ページの「{TOUROKU_LINK}」を押します。</span></li>
+  <li><b>求人の内容を入れて送る</b><span>仕事内容・給与・勤務時間など、法律で示すことになっている条件を入れます。10分ほどです。</span></li>
+  <li><b>{site_name}が確かめて載せる</b><span>なりすましを防ぐため、公表されている事業所の電話番号へ確認のお電話をしてから載せます。載せたら、お知らせのメールをお送りします。</span></li>
+</ol></section>
+<section class="aki-find"><h2>事業所番号から始める</h2>
+<form class="aki-find-form" id="job-find"><label><span>事業所番号（10けた）</span><input name="f" inputmode="numeric" maxlength="20" placeholder="例：1420202093" required></label>
+<button class="btn" type="submit">この番号で始める</button></form>
+<p class="note">事業所番号がわからないときは、<a href="{rel}#search">事業所をさがす</a>から自分の事業所のページを開き、「{TOUROKU_LINK}」を押してください。</p>
+<p class="note" id="job-find-msg" aria-live="polite"></p></section>
+<section><h2>よくあるご質問</h2><div class="faq">
+  <details><summary>本当に無料ですか？</summary><p>はい、無料です。会員登録やログインもいりません。</p></details>
+  <details><summary>応募はどこに届きますか？</summary><p>求人ページに出す電話番号かメールアドレスへ、求職者から直接届きます。{site_name}は応募の受け付けや取り次ぎはしません。</p></details>
+  <details><summary>どれくらいの期間載りますか？</summary><p>30日・60日・90日から選べます。過ぎると自動で外れます。続けて載せるときは、もう一度送ってください。</p></details>
+  <details><summary>募集が終わったら？</summary><p>載せたときのメールにある「取り下げる」のリンクから、すぐに外せます。</p></details>
+  <details><summary>載せられないものはありますか？</summary><p>年齢や性別で応募をしぼる書き方（法律で原則として禁じられています）、URL、事実とちがう内容は載せられません。</p></details>
+</div></section>
+</div>
+<section id="job-form-sec" hidden><h2>求人の内容を入れてください</h2>
+<p class="kit-name">事業所：<b id="job-name"></b>（事業所番号 <span id="job-no"></span>）</p>
+<form class="form" method="post" action="../send.php" id="job-form">
+  <input type="hidden" name="f" value="">
+  {_lbl("職種", _inp("title", 40, ph="例：グループホームの世話人（日勤）"), cls="wide")}
+  <fieldset class="wide aki-fs"><legend>雇用形態<span class="req">必須</span></legend>{_radios("employment", EMPLOYMENT)}</fieldset>
+  {_lbl("仕事内容", _ta("work", 1000, ph="例：入居者さん（知的障害のある方・男性5名）の食事づくり、掃除、通院の付き添いなど。", rows=6), cls="wide")}
+  {_lbl("業務内容の変更の範囲", _inp("work_change", 100, ph="例：変更なし／法人の定める業務"), cls="wide", note="法律で示すことになっている項目です。")}
+  <fieldset class="wide aki-fs"><legend>給与<span class="req">必須</span></legend>{_radios("pay_unit", PAY_UNIT)}
+    <div class="form-row"><label><span>金額（下限・円）</span><input name="pay_min" type="number" min="1" max="99999999" required inputmode="numeric"></label>
+    <label><span>上限（円・あれば）<span class="opt">任意</span></span><input name="pay_max" type="number" min="0" max="99999999" inputmode="numeric"></label></div></fieldset>
+  {_lbl("給与の補足", _ta("pay_note", 300, False, "例：処遇改善手当・夜勤手当を含む。交通費は月2万円まで。", rows=3), False, "wide")}
+  {_lbl("郵便番号", _inp("zip", 8, False, "例：222-0033", ' inputmode="numeric" autocomplete="postal-code"'), False)}
+  {_lbl("勤務地の住所", _inp("addr", 120, ph="例：神奈川県横浜市港北区…"))}
+  {_lbl("就業場所の変更の範囲", _inp("place_change", 100, ph="例：変更なし／法人の事業所"), cls="wide", note="法律で示すことになっている項目です。")}
+  {_lbl("勤務時間", _ta("hours", 300, ph="例：9:00〜18:00（シフト制）", rows=3))}
+  {_lbl("休憩", _inp("break", 100, ph="例：60分"))}
+  {_lbl("時間外労働", _inp("overtime", 100, ph="例：なし／月平均5時間"))}
+  {_lbl("休日", _ta("holidays", 200, ph="例：シフト制・月9日以上", rows=3))}
+  {_lbl("契約期間", _inp("contract", 100, ph="例：期間の定めなし／1年（更新あり）"))}
+  {_lbl("契約更新の上限", _inp("renew_limit", 100, False, "例：なし／通算5年まで"), False, note="期間の定めがあるときに入れてください。")}
+  {_lbl("試用期間", _inp("trial", 100, ph="例：なし／3か月（条件は同じ）"))}
+  <fieldset class="wide aki-fs"><legend>社会保険（あてはまるものすべて）</legend>{ins}</fieldset>
+  {_lbl("社会保険の補足", _inp("insurance_note", 100, False, "例：週の労働時間により加入"), False, "wide")}
+  <fieldset class="wide aki-fs"><legend>受動喫煙対策<span class="req">必須</span></legend>{_radios("smoking", SMOKING)}
+    <label class="wide" id="smoking-note" hidden><span>その他の内容</span><input name="smoking_note" maxlength="60"></label></fieldset>
+  {_lbl("資格・経験", _ta("skills", 300, False, "例：資格・経験なしでも大丈夫です。", rows=3), False, "wide")}
+  <fieldset class="wide aki-fs aki-who"><legend>応募の受け付け先（求人ページに載せます。電話かメールのどちらかは必須）</legend>
+    {_lbl("電話番号", _inp("tel", 30, False, extra=' inputmode="tel"'), False)}
+    {_lbl("電話の受付時間", _inp("tel_hours", 60, False, "例：平日9:00〜17:00"), False)}
+    {_lbl("メールアドレス", _inp("mail", 254, False, extra=' type="email" inputmode="email"'), False)}
+    {_lbl("担当", _inp("contact_person", 40, False, "例：採用担当 山田"), False)}
+  </fieldset>
+  <fieldset class="wide aki-fs"><legend>掲載期間<span class="req">必須</span></legend>{_radios("term", TERMS, 60)}</fieldset>
+  <fieldset class="wide aki-fs aki-who"><legend>送る方について（サイトには載せません）</legend>
+    <label><span>担当者のお名前<span class="req">必須</span></span><input name="person" maxlength="60" required autocomplete="name"></label>
+    <label><span>確認の連絡先（電話番号）<span class="req">必須</span></span><input name="contact" maxlength="100" required inputmode="tel" autocomplete="tel"></label>
+    <label class="wide"><span>メールアドレス<span class="req">必須</span></span><input name="email" type="email" maxlength="254" required autocomplete="email" inputmode="email"><small class="note">載せたときのお知らせと、取り下げ用のリンクをお送りします。</small></label>
+  </fieldset>
+  <label class="wide aki-agree"><input type="checkbox" name="agree" value="1" required> この事業所の職員（または運営法人の者）として送ります</label>
+  <label class="wide aki-agree"><input type="checkbox" name="agree2" value="1" required> 募集が終わったら取り下げます（内容を最新に保ちます）</label>
+  <div class="hp" aria-hidden="true"><label>空けておいてください<input name="website" tabindex="-1" autocomplete="off"></label></div>
+  <input type="hidden" name="e" value="0">
+  <p class="note">送った内容は、{site_name}の運営者が確かめてから載せます（数日かかることがあります）。年齢や性別で応募をしぼる書き方や URL は載せられません。{site_name}は応募の受け付け・取り次ぎはしません。</p>
+  <button class="btn" type="submit">送る</button>
+  <noscript><p class="callout">送るには、ブラウザの JavaScript を有効にしてください。</p></noscript>
+</form></section>"""
+    script = """<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  $("job-find").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var v = this.elements.f.value.normalize("NFKC").replace(/\\s/g, "");
+    if (!/^[0-9A-Za-z]{1,20}$/.test(v)) { $("job-find-msg").textContent = "事業所番号は数字で入れてください。"; return; }
+    location.search = "?f=" + encodeURIComponent(v);
+  });
+  var no = new URLSearchParams(location.search).get("f") || "";
+  if (!/^[0-9A-Za-z]{1,20}$/.test(no)) return;
+  var f = $("job-form"), t0 = Date.now();
+  f.elements.f.value = no;
+  $("job-no").textContent = no;
+  var sn = $("smoking-note");
+  [].forEach.call(f.elements.smoking, function (r) { r.addEventListener("change", function () {
+    sn.hidden = f.elements.smoking.value !== "その他"; f.elements.smoking_note.required = !sn.hidden; }); });
+  f.addEventListener("submit", function (ev) {
+    if (!f.elements.tel.value.trim() && !f.elements.mail.value.trim()) {
+      ev.preventDefault(); alert("応募の受け付け先（電話番号かメールアドレス）を入れてください。"); return;
+    }
+    f.elements.e.value = Date.now() - t0;
+    f.querySelector("button[type=submit]").disabled = true;
+  });
+  window.addEventListener("pageshow", function () { f.querySelector("button[type=submit]").disabled = false; });
+  // 事業所ページから名前と住所を読む（住所は勤務地に入れておく）
+  fetch("../../f/" + no + "/", { cache: "no-cache" }).then(function (r) { return r.ok ? r.text() : ""; }).then(function (t) {
+    var m = t.match(/<script type="application\\/json" id="fav-data">([\\s\\S]*?)<\\/script>/);
+    if (!m) { $("job-find-msg").textContent = "事業所番号 " + no + " の事業所が見つかりませんでした。番号を確かめてください。"; return; }
+    var d = JSON.parse(m[1]);
+    $("job-name").textContent = d.name;
+    if (d.addr && !f.elements.addr.value) f.elements.addr.value = d.addr;
+    $("job-land").hidden = true;
+    $("job-form-sec").hidden = false;
+  }).catch(function () { $("job-find-msg").textContent = "読みこめませんでした。時間をおいてお試しください。"; });
+})();
+</script>"""
+    page(TOUROKU, "障害福祉の求人を載せる（無料）",
+         f"障害福祉の事業所の求人を、{site_name}の求人ページに無料で載せられます。会員登録なし。Google の求人検索にも出やすい形で載せます。",
+         hero, body, script)
+
+    rel = "../../../"
+    hero = f"""<div>
+  {crumbs(rel, [("障害福祉の求人", rel + KYUJIN), ("求人を載せる", rel + TOUROKU), ("受け付けました", None)])}
+  <h1>受け付けました</h1>
+</div>"""
+    body = f"""<section class="form-done"><p>求人をお送りいただき、ありがとうございます。{site_name}の運営者が内容を確かめてから、求人ページに載せます。数日かかることがありますので、お待ちください。</p>
+<p>なりすましを防ぐため、公表されている事業所の電話番号へ、確認のお電話をします。</p>
+<p>載せたら、入力されたメールアドレスにお知らせします。そのメールに、募集が終わったときの取り下げ用のリンクがあります。</p>
+<p><a href="{rel}">トップページへもどる</a></p></section>"""
+    page(TOUROKU + "thanks/", "受け付けました", "求人を受け付けました。", hero, body, noindex=True)
+
+
+def build(page, crumbs, pages: list, site_name: str) -> None:
+    _template(page, KYUJIN, "_list.tpl")
+    _template(page, KYUJIN + "j/", "_job.tpl")
+    pages.append(KYUJIN)   # 一覧は PHP だが、sitemap に入れる（求人ページは /kyujin/sitemap.php）
+    build_form(page, crumbs, site_name)
+    for p in sorted(SRC.rglob("*.php")):
+        dest = OUT / KYUJIN / p.relative_to(SRC)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(p, dest)
