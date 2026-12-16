@@ -331,6 +331,14 @@ def load_kouchin():
 
 
 KOUCHIN, KOUCHIN_URLS = load_kouchin()
+KOUCHIN_N = collections.Counter(k["src"] for k in KOUCHIN.values())   # 資料（都道府県）ごとの事業所数。30か所以上なら工賃のページを作る
+
+
+def kouchin_link(rel, src, text):
+    """都道府県の工賃のページ（report/kouchin/<県>/）へのリンク。ページを作らない県は空。"""
+    if KOUCHIN_N.get(src, 0) < 30 or src not in KOUCHIN_PREF:
+        return ""
+    return f'<a href="{href(rel, f"report/kouchin/{src}/")}">{E(text)}</a>'
 
 
 def wage_text(no):
@@ -1226,6 +1234,7 @@ def build():
     build_saved()
     build_reports(S, codes, periods)
     build_guides(S, codes, periods)
+    build_kouchin(S, periods[-1])
 
     # ---------- 事業所ページ
     build_facilities(S, codes, periods, latest, new_nos)
@@ -1331,7 +1340,9 @@ def build_muni_services(S, codes, periods, latest, prev, new_nos, pref_munis):
                 k0 = next(KOUCHIN[no] for no, _ in offs if no in KOUCHIN)
                 wage_note = (f'<p class="sec-sub">平均工賃（利用者に支払った工賃の1人あたりの月平均）は、{E(KOUCHIN_PREF.get(k0["src"], pref))}が公表している{E(k0["year"])}の工賃実績から、'
                              f'事業所名で結びつけられた{n_wage}か所に出しています。この{n_wage}か所では、まん中の事業所が<b>月{ws[len(ws) // 2]:,}円</b>です。'
-                             f'金額は事業所の作業や利用日数によって大きく変わるので、見学のときに確かめてください。</p>')
+                             f'金額は事業所の作業や利用日数によって大きく変わるので、見学のときに確かめてください。'
+                             + (lambda a: f'{a}も見られます。' if a else "")(kouchin_link(rel, k0["src"], f'{KOUCHIN_PREF.get(k0["src"], pref)}の工賃が高い事業所と市区町村ごとの平均'))
+                             + '</p>')
             n_eval = sum(1 for no, _ in offs if hyoka_for(no, c))
             if n_eval:
                 wage_note += (f'<p class="sec-sub"><span class="chip eval" style="margin-left:0">第三者評価</span> の印は、東京都の福祉サービス第三者評価を受けて結果が公表されている事業所です（{n_eval}か所）。'
@@ -1852,7 +1863,8 @@ def build_facilities(S, codes, periods, latest, new_nos):
             info.append(("平均工賃（月額）",
                          f'<b class="tnum">{k["yen"]:,}円</b><br><span class="note">就労継続支援B型で利用者に支払った工賃の1人あたりの月平均です。'
                          f'{E(src)}の公表資料（{E(k["year"])}の工賃実績）より。'
-                         f'<a href="{E(KOUCHIN_URLS.get(k["src"], ""))}" rel="nofollow noopener" target="_blank">資料</a></span>'))
+                         f'<a href="{E(KOUCHIN_URLS.get(k["src"], ""))}" rel="nofollow noopener" target="_blank">資料</a>'
+                         + (lambda a: f'　{a}' if a else "")(kouchin_link(rel, k["src"], f'{src}の工賃ランキング')) + '</span>'))
         hs = list({h["url"]: h for h in hyoka_for(no) if h["c"] in cs}.values())  # 多機能型は1つの評価が2つのサービスに当たる
         if hs:
             info.append(("第三者評価（東京都）",
@@ -3516,7 +3528,8 @@ def guide_cta(rel, frm, lead):
 def guide_links(rel, here):
     items = [(KISEI_PATH, "新しく開けない市区町村は？ 障害福祉の総量規制まとめ"),
              (GH2027_PATH, "グループホームは2027年4月から総量規制の対象に"),
-             (RANKING_PATH, "人口あたりの事業所が多い市・少ない市ランキング")]
+             (RANKING_PATH, "人口あたりの事業所が多い市・少ない市ランキング"),
+             (KOUCHIN_PATH, "就労継続支援B型の工賃ランキング（都道府県別の平均と工賃が高い事業所）")]
     lis = "".join(f'<li><a href="{href(rel, p_)}"><b>{E(t)}</b></a></li>' for p_, t in items if p_ != here)
     return f'<section><h2>ほかの読み物</h2><ul class="report-list">{lis}</ul></section>'
 
@@ -3666,6 +3679,124 @@ def build_guides(S, codes, periods):
                                  ("人口あたりの事業所数ランキング", "放デイ・グループホーム・B型", asof)))
 
 
+KOUCHIN_PATH = "report/kouchin/"   # 読み物：就労継続支援B型の工賃（都道府県の公表資料から）
+# 並びと平均に入れる金額の範囲。月20万円を超える金額（年額や読み取りのまちがいと思われる）と、月1,000円未満は外す
+KOUCHIN_MIN, KOUCHIN_MAX = 1000, 200000
+
+
+def build_kouchin(S, latest):
+    """就労継続支援B型の工賃が高い事業所と、市区町村ごとの平均。都道府県の工賃実績の資料がある都道府県だけ。
+    低い順の並びは作らない（工賃は作業の内容や利用者の状態で変わり、低いことがよくないという意味ではないため）。"""
+    if B_CODE not in S or latest not in S[B_CODE] or not KOUCHIN:
+        return
+    offices = S[B_CODE][latest]["offices"]
+    by_src = collections.defaultdict(list)   # 資料（都道府県） → [(金額, 事業所番号, o)]
+    for no, k in KOUCHIN.items():
+        o = offices.get(no)
+        if o and k["src"] in KOUCHIN_PREF and KOUCHIN_MIN <= k["yen"] <= KOUCHIN_MAX:
+            by_src[k["src"]].append((k["yen"], no, o))
+    srcs = [s for s in PREF_SLUGS if KOUCHIN_N.get(s, 0) >= 30 and by_src.get(s)]
+    if not srcs:
+        return
+
+    def fac_cell(rel, no, o):
+        fp = fac_path(no)
+        nm = E(display_name(o))
+        mk = next(iter(o["munis"]), None)
+        place = E(mk[1]) if mk else ""
+        return (f'<a href="{href(rel, fp)}">{nm}</a>' if fp else nm) + f'<small>{place}｜{E(o["corp"])}</small>'
+
+    def yen(v):
+        return f"{v:,}円"
+
+    def stats(rows):
+        ys = sorted(r[0] for r in rows)
+        return dict(n=len(ys), avg=round(sum(ys) / len(ys)), med=ys[len(ys) // 2],
+                    over3=sum(1 for y in ys if y >= 30000), over5=sum(1 for y in ys if y >= 50000))
+
+    head = '<thead><tr><th class="r">順位</th><th>事業所</th><th class="r">平均工賃（月額）</th></tr></thead>'
+    note = ('<section><h2>この数字の見方</h2><ul>'
+            '<li>平均工賃は、就労継続支援B型の事業所が利用者に支払った工賃の、1人あたりの月の平均です。各都道府県が毎年公表している「工賃実績」の資料から取り、事業所名・法人名・市区町村で国の公表データの事業所に結びつけています。結びつかなかった事業所は入っていません。</li>'
+            '<li>工賃は、作業の内容や、通う日数・時間、利用者の方の状態によって大きく変わります。工賃が低いことは、その事業所がよくないという意味ではありません。通いやすさや雰囲気など、見学して確かめることが大切です。</li>'
+            '<li>資料の年度より後に、金額が変わっている場合があります。くわしくは事業所にお問い合わせください。</li>'
+            f'<li>月{KOUCHIN_MAX // 10000}万円を超える金額と月{KOUCHIN_MIN:,}円未満の金額は、資料の読み取りのまちがいの可能性があるため、並びと平均から外しています。</li></ul></section>')
+
+    # ---------- 都道府県ごと
+    pref_rows = []
+    for s in srcs:
+        rows = sorted(by_src[s], key=lambda r: -r[0])
+        pi = PREF_SLUGS.index(s)
+        pref = PREFS[pi]
+        year = collections.Counter(KOUCHIN[r[1]]["year"] for r in rows).most_common(1)[0][0]
+        st = stats(rows)
+        path = f"{KOUCHIN_PATH}{s}/"
+        rel = "../../../"
+        top = "".join(f'<tr><td class="r tnum">{i}</td><td>{fac_cell(rel, no, o)}</td><td class="r tnum">{yen(y)}</td></tr>'
+                      for i, (y, no, o) in enumerate(rows[:30], 1))
+        by_m = collections.defaultdict(list)
+        for r in rows:
+            mk = next(iter(r[2]["munis"]), None)
+            if mk:
+                by_m[mk].append(r)
+        mrows = sorted(((stats(v), mk) for mk, v in by_m.items() if len(v) >= 3), key=lambda x: -x[0]["avg"])
+        mtab = "".join(
+            f'<tr><td><a href="{href(rel, ms_path(*mk, B_CODE))}">{E(mk[1])}</a></td><td class="r tnum">{yen(t["avg"])}</td>'
+            f'<td class="r tnum">{yen(t["med"])}</td><td class="r tnum">{t["n"]:,}</td></tr>' for t, mk in mrows)
+        src_url = KOUCHIN_URLS.get(s, "")
+        hero = f"""<div>
+  {crumbs(rel, [("レポート", href(rel, "report/")), ("B型の工賃", href(rel, KOUCHIN_PATH)), (pref, None)])}
+  <div class="eyebrow" style="margin-top:12px">数字ならジモふく　{E(pref)}の{E(year)}工賃実績から</div>
+  <h1>{E(pref)}の就労継続支援B型　工賃が高い事業所と市区町村の平均</h1>
+  <p class="lede">{E(pref)}が公表している工賃実績（{E(year)}）から、{st["n"]:,}か所の就労継続支援B型の平均工賃（月額）をまとめました。平均は{yen(st["avg"])}、真ん中の事業所は{yen(st["med"])}です。</p>
+</div>"""
+        body = f"""
+<section><h2>{E(pref)}の工賃のようす</h2>
+<div class="around-tiles"><div><span>平均工賃（月額）の平均</span><b class="tnum">{st["avg"]:,}</b><i>円</i></div>
+<div><span>真ん中の事業所（中央値）</span><b class="tnum">{st["med"]:,}</b><i>円</i></div>
+<div><span>月3万円以上の事業所</span><b class="tnum">{st["over3"]:,}</b><i>か所</i></div>
+<div><span>月5万円以上の事業所</span><b class="tnum">{st["over5"]:,}</b><i>か所</i></div></div>
+<p class="note">対象：工賃実績の資料にあり、国の公表データの事業所と結びついた{st["n"]:,}か所。{f'<a href="{E(src_url)}" rel="nofollow noopener" target="_blank">{E(pref)}の資料</a>' if src_url else ""}</p></section>
+<section><h2>工賃が高い事業所（上位30）</h2><p class="sec-sub">事業所名を押すと、電話番号や地図のあるページへ移れます。</p>
+<div class="table-wrap"><table>{head}<tbody>{top}</tbody></table></div></section>
+{f'<section><h2>市区町村ごとの平均工賃</h2><p class="sec-sub">資料にある事業所が3か所以上の市区町村です。市区町村名を押すと、そこの就労継続支援B型の一覧が見られます。</p><div class="table-wrap"><table><thead><tr><th>市区町村</th><th class="r">平均</th><th class="r">中央値</th><th class="r">事業所</th></tr></thead><tbody>{mtab}</tbody></table></div></section>' if mtab else ""}
+{note}
+<section><h2>{E(pref)}の就労継続支援B型をさがす</h2><p><a href="{href(rel, ps_path(pi, B_CODE))}">{E(pref)}の就労継続支援B型（市区町村別の数）</a></p></section>"""
+        page(path, f"{pref}の就労継続支援B型 工賃ランキング（{year}）｜市区町村ごとの平均も",
+             f"{pref}の就労継続支援B型{st['n']:,}か所の平均工賃（月額、{year}の工賃実績）。平均{st['avg']:,}円、工賃が高い事業所の上位30と、市区町村ごとの平均。",
+             hero, body, og=og_image(f"kouchin-{s}", "数字ならジモふく", f"{pref}のB型の工賃", st["avg"], "円",
+                                     ("平均工賃（月額）の平均", "工賃が高い事業所・市区町村の平均", f"{year}の工賃実績")))
+        pref_rows.append((s, pi, pref, year, st))
+
+    # ---------- まとめのページ
+    rel = "../../"
+    allrows = sorted((r for s in srcs for r in by_src[s]), key=lambda r: -r[0])
+    top = "".join(f'<tr><td class="r tnum">{i}</td><td>{fac_cell(rel, no, o)}<small>{E(PREFS[o["p"]])}</small></td><td class="r tnum">{yen(y)}</td></tr>'
+                  for i, (y, no, o) in enumerate(allrows[:20], 1))
+    ptab = "".join(
+        f'<tr><td><a href="{href(rel, KOUCHIN_PATH + s + "/")}">{E(pref)}</a><small>{E(year)}</small></td><td class="r tnum">{yen(st["avg"])}</td>'
+        f'<td class="r tnum">{yen(st["med"])}</td><td class="r tnum">{st["n"]:,}</td></tr>'
+        for s, pi, pref, year, st in sorted(pref_rows, key=lambda x: -x[4]["avg"]))
+    n_all = sum(x[4]["n"] for x in pref_rows)
+    hero = f"""<div>
+  {crumbs(rel, [("レポート", href(rel, "report/")), ("B型の工賃", None)])}
+  <div class="eyebrow" style="margin-top:12px">数字ならジモふく　都道府県の工賃実績から</div>
+  <h1>就労継続支援B型の工賃　都道府県別の平均と、工賃が高い事業所</h1>
+  <p class="lede">{len(pref_rows)}都道府県が公表している工賃実績から、{n_all:,}か所の就労継続支援B型の平均工賃（月額）をまとめました。都道府県名を押すと、工賃が高い事業所と市区町村ごとの平均が見られます。</p>
+</div>"""
+    body = f"""
+<section><h2>都道府県ごとの平均工賃</h2><p class="sec-sub">ジモふくが資料を読めた都道府県です。資料の年度は都道府県によって違います。</p>
+<div class="table-wrap"><table><thead><tr><th>都道府県</th><th class="r">平均</th><th class="r">中央値</th><th class="r">事業所</th></tr></thead><tbody>{ptab}</tbody></table></div></section>
+<section><h2>工賃が高い事業所（{len(pref_rows)}都道府県の上位20）</h2>
+<div class="table-wrap"><table>{head}<tbody>{top}</tbody></table></div></section>
+{note}
+{guide_links(rel, KOUCHIN_PATH)}"""
+    page(KOUCHIN_PATH, "就労継続支援B型の工賃ランキング｜都道府県別の平均と工賃が高い事業所",
+         f"{len(pref_rows)}都道府県の工賃実績から、就労継続支援B型{n_all:,}か所の平均工賃（月額）を都道府県別・市区町村別にまとめ、工賃が高い事業所を並べました。",
+         hero, body, og=og_image("kouchin", "数字ならジモふく", "B型の工賃ランキング", None, "",
+                                 ("都道府県別の平均工賃", "工賃が高い事業所", f"{len(pref_rows)}都道府県の工賃実績から")))
+    print(f"工賃のページ: {len(pref_rows) + 1}")
+
+
 def report_path(p):
     return f"report/{p}/"
 
@@ -3693,7 +3824,8 @@ def build_reports(S, codes, periods):
          f'<section><h2>開設を考える方への読み物</h2><ul class="report-list">'
          f'<li><a href="{href(rel, KISEI_PATH)}"><b>新しく開けない市区町村は？ 障害福祉の総量規制まとめ</b><span>対象のサービス、規制があるとわかっている市、自分の地域の確かめ方</span></a></li>'
          f'<li><a href="{href(rel, GH2027_PATH)}"><b>グループホームは2027年4月から総量規制の対象に</b><span>何が変わるか、例外、全国の数の推移</span></a></li>'
-         f'<li><a href="{href(rel, RANKING_PATH)}"><b>人口あたりの事業所が多い市・少ない市ランキング</b><span>放課後等デイ・グループホーム・就労B型</span></a></li></ul></section>'
+         f'<li><a href="{href(rel, RANKING_PATH)}"><b>人口あたりの事業所が多い市・少ない市ランキング</b><span>放課後等デイ・グループホーム・就労B型</span></a></li>'
+         f'<li><a href="{href(rel, KOUCHIN_PATH)}"><b>就労継続支援B型の工賃ランキング</b><span>都道府県別の平均、市区町村ごとの平均、工賃が高い事業所</span></a></li></ul></section>'
          f'<section><h2>時点ごとのレポート</h2><ul class="report-list">{items}</ul></section>')
     build_area_reports()
 
