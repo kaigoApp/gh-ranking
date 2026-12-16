@@ -2,13 +2,17 @@
 // 中身は aki/list.php（事業所から届き、運営者が確かめて公開したもの）から読む。
 //   事業所ページ：<section id="aki-box" data-f="事業所番号"> に、空きの内容を入れる
 //   一覧のページ：<li data-no="事業所番号"> に「空きあり」の印をつけ、先頭に並べる
+//   トップ：<section id="aki-new"> に、空きありの新しい順の数件と、帯に「新しい空き情報」のお知らせを出す
 (function () {
   const me = document.currentScript || document.querySelector('script[src*="assets/aki.js"]');
   const ROOT = me ? new URL('../', me.src) : new URL('/', location.href);
   const OLD_DAYS = 60;   // これより前の更新は「古いかもしれません」と出す
   const box = document.getElementById('aki-box');
   const lis = [...document.querySelectorAll('li[data-no]')];
-  if (!box && !lis.length) return;
+  const news = document.getElementById('aki-new');
+  if (!box && !lis.length && !news) return;
+  const NEW_MAX = 6;        // トップに出す数
+  const NEW_DAYS = 14;      // この日数以内の更新は「NEW」の印をつけ、帯でお知らせする
 
   const el = (tag, cls, text) => {
     const e = document.createElement(tag);
@@ -79,6 +83,36 @@
     }
   }
 
+  function showNew(F) {
+    const open = Object.entries(F)
+      .filter(([, a]) => a.status === 'open' && a.name && days(a.date) <= OLD_DAYS)
+      .sort((x, y) => (y[1].date > x[1].date ? 1 : y[1].date < x[1].date ? -1 : 0));
+    if (!open.length) return;
+    const ul = news.querySelector('.aki-new-list');
+    for (const [no, a] of open.slice(0, NEW_MAX)) {
+      const li = el('li');
+      const link = el('a');
+      link.href = new URL(`f/${encodeURIComponent(no)}/`, ROOT).href;
+      const top = el('span', 'aki-new-top');
+      top.append(el('b', 'chip aki', `空きあり ${roomsText(a.rooms)}`));
+      if (days(a.date) <= NEW_DAYS) top.append(el('span', 'aki-new-tag', 'NEW'));
+      top.append(el('span', 'aki-date', `${jdate(a.date)} 更新`));
+      link.append(top, el('b', 'aki-new-name', a.name), el('span', 'aki-new-place', a.place));
+      const who = [a.sex, (a.types || []).join('・')].filter(Boolean).join('／');
+      if (who) link.append(el('span', 'aki-new-who', who));
+      li.append(link);
+      ul.append(li);
+    }
+    news.hidden = false;
+    const fresh = open.filter(([, a]) => days(a.date) <= NEW_DAYS).length;
+    const hero = document.getElementById('aki-hero-new');
+    if (hero && fresh) {
+      hero.append(el('span', 'aki-new-tag', 'NEW'), el('b', null, `グループホームの新しい空き情報が ${fresh} 件あります`), el('i', null, '↓'));
+      hero.lastChild.setAttribute('aria-hidden', 'true');
+      hero.hidden = false;
+    }
+  }
+
   fetch(new URL('aki/list.php', ROOT), { cache: 'no-cache' })
     .then(r => (r.ok ? r.json() : null))
     .then(d => {
@@ -88,6 +122,7 @@
         if (a) showBox(a);
       }
       if (lis.length) markList(d.f);
+      if (news) showNew(d.f);
     })
     .catch(() => {});
 })();

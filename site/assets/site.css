@@ -865,3 +865,18 @@ ul.plain { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
 .faq details { border-bottom: 1px solid var(--line); padding: 12px 0; }
 .faq summary { font-weight: 700; cursor: pointer; }
 .faq p { margin: 8px 0 0; }
+
+/* トップの「新しい空き情報」（assets/aki.js が入れる） */
+.aki-hero-new { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; width: fit-content; max-width: 100%; margin-top: 14px; padding: 10px 36px 10px 14px; position: relative; border-radius: 12px; background: var(--brand); color: var(--on-brand); text-decoration: none; }
+.aki-hero-new[hidden], .aki-new[hidden] { display: none; }
+.aki-hero-new b { font-size: 15px; }
+.aki-hero-new i { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); font-style: normal; }
+.aki-hero-new .aki-new-tag { background: var(--sun); color: var(--fg); }
+.aki-new-tag { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .05em; padding: 2px 8px; border-radius: 999px; background: var(--sun-soft); color: var(--fg); }
+.aki-new-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.aki-new-list a { display: flex; flex-direction: column; gap: 4px; height: 100%; padding: 14px 16px; border: 2px solid var(--brand); border-radius: var(--radius); background: var(--accent-soft); color: var(--fg); text-decoration: none; }
+.aki-new-list a:hover { filter: brightness(.98); }
+.aki-new-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.aki-new-top .aki-date { font-size: 12px; color: var(--muted); margin-left: auto; }
+.aki-new-name { font-size: 16px; }
+.aki-new-place, .aki-new-who { font-size: 13px; color: var(--muted); }
