@@ -8,6 +8,8 @@ $limit = date('Y-m-d', time() - HIDE_DAYS * 86400);
 foreach (read_public() as $no => $a) {
     if (!is_array($a) || ($a['date'] ?? '') < $limit) continue;
     unset($a['stop_hash']);
+    // トップの「新しい空き情報」で出すホームの名前と場所（電話番号は出さない）
+    [$a['name'], $a['place']] = array_pad(gh_list()[$no] ?? [], 2, '');
     $out[$no] = $a;
 }
 header('Content-Type: application/json; charset=utf-8');

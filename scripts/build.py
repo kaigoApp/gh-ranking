@@ -51,6 +51,10 @@ GH = "33"  # 住居数を出すのはグループホームだけ
 AKI_PATH = "aki/"          # グループホームの空き情報のフォーム（送信と公開は site/aki/ の PHP）
 AKI_PENDING_DAYS = 30      # 確認待ちを残す日数（site/aki/common.php の PENDING_DAYS と同じにする）
 AKI_TYPES = ["身体障害", "知的障害", "精神障害", "難病"]   # common.php の TYPES と同じにする
+# トップの「新しい空き情報」。中身は assets/aki.js が aki/list.php から入れる（空きありが1件もなければ出さない）
+AKI_NEW = ('<section id="aki-new" class="aki-new" hidden><h2>新しい空き情報</h2>'
+           '<p class="sec-sub">グループホームの事業所から届いた空き情報です（新しい順）。空き状況は変わるので、見学や入居の前に電話で確かめてください。</p>'
+           '<ul class="aki-new-list"></ul></section>')
 AKI_SEXES = ["男性", "女性", "男女どちらも"]                # common.php の SEXES と同じにする
 AKI_PREF = {}              # 事業所番号 → 都道府県の番号（入口でさがす一覧を都道府県ごとに分ける）
 AKI_GH = {}                # 事業所番号 → [名前, 都道府県と市区町村, 電話]（build_facilities が集める）
@@ -811,6 +815,7 @@ def build():
   <p class="lede">グループホーム、就労支援、放課後等デイサービスまで。国の公表データをもとに、全国{tot:,}か所の事業所を地域とサービスからさがせます。</p>
   {SEARCH_FORM}
   <a class="map-jump" href="#map"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5l5-2 5 2 5-2v12l-5 2-5-2-5 2z M7.5 3v12 M12.5 5v12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>地図からさがす</a>
+  <a class="aki-hero-new" id="aki-hero-new" href="#aki-new" hidden></a>
   <a class="aki-hero" href="{AKI_PATH}"><span>グループホームの運営者・事業者の方へ</span><b>空き情報を無料で載せられます</b><i aria-hidden="true">→</i></a>
 </div>
 <div class="bignum">
@@ -862,6 +867,7 @@ def build():
         + '</div></div>' for r, rng in regions)
     body = f"""
 {stats}
+{AKI_NEW}
 <section id="purpose"><span id="services"></span><h2>目的からさがす</h2><p class="sec-sub">どんな支援を探しているかを選ぶと、次に地域を選べます。数字は全国の事業所数です。</p>
 <div class="purposes">{"".join(purpose_html)}</div>
 <p class="start-cta"><a href="{START_PATH}"><b>どのサービスを探せばいいかわからない方へ</b><span>年齢とやりたいことを選ぶだけで、探すサービスがわかります。費用のめやす・見学チェックシートもあります。</span></a></p>
@@ -878,7 +884,7 @@ def build():
 <div class="table-wrap"><table><thead><tr><th class="r">順位</th><th>市区町村</th><th class="r">事業所数</th><th class="r">半年の増減</th></tr></thead><tbody>{inc_rows}</tbody></table></div></div>
 </section>"""
     page("", f"{SITE_NAME}｜{TAGLINE}", f"全国の障害福祉サービス事業所（{LATEST_LABEL}時点 {tot:,}件）を、グループホーム・就労支援・放課後等デイなどサービス別、都道府県・市区町村別にさがせます。国の公表データから自動更新。",
-         hero, body, '<script src="assets/search.js" defer></script><script src="assets/motion.js" defer></script>', split=True, band="motion",
+         hero, body, '<script src="assets/search.js" defer></script><script src="assets/motion.js" defer></script><script src="assets/aki.js" defer></script>', split=True, band="motion",
          og=og_image("top", "全国の障害福祉サービス", "地元の障害福祉を、ちゃんと見つける。", tot, "か所",
                      [f"{len(codes)}種類のサービス", f"{len(all_munis):,}の市区町村", "地域と目的からさがせます"]))
 
