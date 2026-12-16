@@ -532,14 +532,17 @@ LOGO = ('<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2C9.4 2 4 7.3 
         '<circle cx="23.5" cy="6.5" r="3.5" fill="var(--sun)"/></svg>')
 
 
-def page(path: str, title: str, desc: str, hero: str, body: str, scripts: str = "", split=False, og: str = "og/top.png", noindex=False, band: str = "") -> None:
+def page(path: str, title: str, desc: str, hero: str, body: str, scripts: str = "", split=False, og: str = "og/top.png", noindex=False, band: str = "", ld_extra=None) -> None:
     """path は public/ からの相対パス（"s/group-home/" など、末尾スラッシュ）。og はシェア用画像の public/ からのパス。
-    noindex のページ（保存した事業所など、人ごとに中身が変わるページ）は検索に出さず、sitemap にも入れない。"""
+    noindex のページ（保存した事業所など、人ごとに中身が変わるページ）は検索に出さず、sitemap にも入れない。
+    ld_extra はパンくずのほかに入れる構造化データ（dict）。"""
     depth = path.count("/")
     rel = "../" * depth
     canonical = SITE_URL + "/" + urllib.parse.quote(path)
     full_title = title if title.startswith(SITE_NAME) else f"{title}｜{SITE_NAME}"
     ld = breadcrumb_ld(hero, canonical) if path else website_ld()
+    if ld_extra:
+        ld += '\n<script type="application/ld+json">' + json.dumps(ld_extra, ensure_ascii=False).replace("</", "<\\/") + "</script>"
     doc = f"""<!doctype html>
 <html lang="ja">
 <head>
@@ -599,6 +602,25 @@ def website_ld() -> str:
     data = {"@context": "https://schema.org", "@type": "WebSite", "name": SITE_NAME,
             "alternateName": SITE_ALT_NAMES, "url": SITE_URL + "/", "inLanguage": "ja"}
     return '\n<script type="application/ld+json">' + json.dumps(data, ensure_ascii=False).replace("</", "<\\/") + "</script>"
+
+
+def fac_ld(name, corp, pref, h0, tel, url, labels):
+    """事業所ページの主役（この事業所）を Google に伝える目印（構造化データ）。ページに出ている名前・所在地・電話・地図の位置だけを書く。"""
+    addr = h0[1] + h0[2]
+    data = {"@context": "https://schema.org", "@type": "LocalBusiness", "name": name, "description": f"{labels}の事業所（運営：{corp}）",
+            "address": {"@type": "PostalAddress", "addressCountry": "JP", "addressRegion": pref,
+                        "streetAddress": addr.removeprefix(pref)} if addr else pref,
+            "parentOrganization": {"@type": "Organization", "name": corp}}
+    if tel:
+        data["telephone"] = tel
+    if h0[3] and h0[4]:
+        try:
+            data["geo"] = {"@type": "GeoCoordinates", "latitude": float(h0[3]), "longitude": float(h0[4])}
+        except ValueError:
+            pass
+    if url:
+        data["sameAs"] = url
+    return data
 
 
 def breadcrumb_ld(hero: str, canonical: str) -> str:
@@ -1239,18 +1261,41 @@ def build():
     nf = nf.replace("<head>", f'<head>\n<base href="{base_path}">', 1)
     (OUT / "404.html").write_text(nf, encoding="utf-8")
     # sitemap は1ファイル5万件までなので、分けて書き、sitemap.xml をその目次にする
+    # ページの種類ごとにファイルを分けると、Search Console の「ページ」で種類ごとに登録された数が見られる
     chunk = 40000
+    by_kind = collections.defaultdict(list)
+    for p in PAGES:
+        by_kind[sitemap_kind(p)].append(p)
     parts = []
-    for i in range(0, len(PAGES), chunk):
-        urls = "".join(f"<url><loc>{E(SITE_URL + '/' + urllib.parse.quote(p))}</loc></url>\n" for p in PAGES[i:i + chunk])
-        name = f"sitemap-{i // chunk + 1}.xml"
-        (OUT / name).write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n', encoding="utf-8")
-        parts.append(name)
+    for kind in sorted(by_kind, key=lambda k: SITEMAP_KINDS.index(k)):
+        ps = by_kind[kind]
+        for i in range(0, len(ps), chunk):
+            urls = "".join(f"<url><loc>{E(SITE_URL + '/' + urllib.parse.quote(p))}</loc></url>\n" for p in ps[i:i + chunk])
+            name = f"sitemap-{kind}-{i // chunk + 1}.xml"
+            (OUT / name).write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n', encoding="utf-8")
+            parts.append(name)
+        print(f"sitemap {kind}: {len(ps):,}")
     maps = "".join(f"<sitemap><loc>{SITE_URL}/{n}</loc></sitemap>\n" for n in parts)
     (OUT / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{maps}</sitemapindex>\n', encoding="utf-8")
     (OUT / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {SITE_URL}/sitemap.xml\n", encoding="utf-8")
     (OUT / ".nojekyll").write_text("", encoding="utf-8")
     print(f"ページ数: {len(PAGES):,}")
+
+
+SITEMAP_KINDS = ["top", "service", "pref", "muni", "muni-service", "facility", "corp", "data", "report", "guide"]
+
+
+def sitemap_kind(path):
+    """sitemap の分け方。top=トップ、service=サービス別、pref=都道府県、muni=市区町村、muni-service=市区町村×サービス、
+    facility=事業所、corp=法人、data=お仕事で使う方へ・くらしやすさ、report=レポート、guide=はじめての方へ・運営者などの案内。"""
+    seg = path.split("/")[:-1]
+    if not seg:
+        return "top"
+    if seg[0] == "p":
+        if len(seg) == 2 or (len(seg) >= 3 and seg[2] == "s"):
+            return "pref"
+        return "muni" if len(seg) == 3 else "muni-service"
+    return {"s": "service", "f": "facility", "c": "corp", "data": "data", "kurashi": "data", "report": "report"}.get(seg[0], "guide")
 
 
 def join_addr(mname, addr):
@@ -1943,7 +1988,8 @@ def build_facilities(S, codes, periods, latest, new_nos):
             title = f"{name}（{place}）の{svc_label(m)}{'など' if len(cs) > 1 else ''}"
         page(path, title,
              f"{name}は{o['corp']}が運営する{place}の{labels}の事業所。所在地、電話番号、同じ法人や同じ地域の事業所。",
-             hero, body, f'<script src="{rel}assets/aki.js" defer></script>' if GH in cs else "", og=muni_og(*mk) if mk else "og/top.png")
+             hero, body, f'<script src="{rel}assets/aki.js" defer></script>' if GH in cs else "", og=muni_og(*mk) if mk else "og/top.png",
+             ld_extra=fac_ld(name, o["corp"], pref, h0, tel, url, labels))
     print(f"施設ページ: {len(offs):,}")
     # 空き情報のフォーム（aki/send.php）が、受け付けてよい事業所かを確かめる一覧
     (OUT / "aki").mkdir(parents=True, exist_ok=True)
