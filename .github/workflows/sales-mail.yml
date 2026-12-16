@@ -1,0 +1,79 @@
+name: 空き情報の案内メール
+
+# グループホームの運営法人に「空き情報を無料で載せませんか」の案内を1日に少しずつ送る（scripts/sales_mail.py）。
+# 記録（調べた法人・送った記録・配信停止）はサーバーの jimofuku.jp/sales-data/ に置く（公開フォルダの外。リポジトリには入れない）。
+# 送るのは、リポジトリの変数 SALES_MODE が send のときだけ。それ以外は、アドレスを探して記録するだけ。
+# 本文に書く住所はシークレット SALES_SENDER_ADDRESS。未登録なら送らない。
+
+on:
+  schedule:
+    # 平日の 10:23（日本時間）
+    - cron: "23 1 * * 1-5"
+  workflow_dispatch:
+
+concurrency:
+  group: sales-mail
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  mail:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: サーバーにつなぐ準備
+        env:
+          SSH_KEY: ${{ secrets.XSERVER_SSH_KEY }}
+          HOST: ${{ secrets.XSERVER_HOST }}
+        run: |
+          printf '%s\n' "$SSH_KEY" > ~/xserver_key
+          chmod 600 ~/xserver_key
+          mkdir -p ~/.ssh
+          ssh-keyscan -p 10022 "$HOST" >> ~/.ssh/known_hosts
+
+      - name: これまでの記録を持ってくる
+        env:
+          HOST: ${{ secrets.XSERVER_HOST }}
+          USER: ${{ secrets.XSERVER_USER }}
+        run: |
+          S="ssh -p 10022 -i $HOME/xserver_key $USER@$HOST"
+          # 配信停止リンク用の鍵は、はじめての1回だけサーバーで作る
+          $S 'umask 077; mkdir -p jimofuku.jp/sales-data; cd jimofuku.jp/sales-data; test -s key || head -c 32 /dev/urandom | base64 > key; touch tried.json sent.log stop.txt'
+          mkdir -p sales
+          for f in key tried.json sent.log stop.txt; do $S "cat jimofuku.jp/sales-data/$f" > "sales/$f"; done
+          test -s sales/tried.json || echo '{}' > sales/tried.json
+
+      - name: アドレスを探して、送る文面を作る
+        env:
+          SALES_SENDER_ADDRESS: ${{ secrets.SALES_SENDER_ADDRESS }}
+          SALES_PER_DAY: ${{ vars.SALES_PER_DAY }}
+        run: python scripts/sales_mail.py sales
+
+      - name: 調べた記録をサーバーへもどす
+        env:
+          HOST: ${{ secrets.XSERVER_HOST }}
+          USER: ${{ secrets.XSERVER_USER }}
+        run: |
+          ssh -p 10022 -i ~/xserver_key "$USER@$HOST" 'umask 077; cat > jimofuku.jp/sales-data/tried.json.new && mv jimofuku.jp/sales-data/tried.json.new jimofuku.jp/sales-data/tried.json' < sales/tried.json
+
+      - name: 送る（SALES_MODE が send のときだけ）
+        if: vars.SALES_MODE == 'send'
+        env:
+          HOST: ${{ secrets.XSERVER_HOST }}
+          USER: ${{ secrets.XSERVER_USER }}
+        run: |
+          S="ssh -p 10022 -i $HOME/xserver_key $USER@$HOST"
+          $S 'umask 077; cat > jimofuku.jp/sales-data/send.php' < scripts/sales_send.php
+          $S 'P=$(ls /usr/bin/php8* 2>/dev/null | sort -V | tail -1); ${P:-php} jimofuku.jp/sales-data/send.php' < sales/outbox.json
+
+      - name: 後片づけ
+        if: always()
+        run: rm -rf ~/xserver_key sales
