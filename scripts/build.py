@@ -33,6 +33,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from services import GROUPS, PREF_SLUGS, PREFS, SERVICES  # noqa: E402
 import ogp  # noqa: E402
 import story  # noqa: E402
+import jobs  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SLIM = ROOT / "data" / "slim"
@@ -1230,6 +1231,7 @@ def build():
     # ---------- 事業所ページ
     build_facilities(S, codes, periods, latest, new_nos)
     build_aki()   # 事業所ページで集めたグループホームの一覧（AKI_GH）を使うので、事業所ページのあと
+    jobs.build(page, crumbs, fac_path, SITE_URL, SITE_NAME)   # 求人ページ（scripts/jobs.py）。事業所ページへのリンクを使うので、事業所ページのあと
 
     draw_og_images()
 
