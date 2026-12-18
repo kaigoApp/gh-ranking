@@ -3158,7 +3158,7 @@ def build_aki():
 </section>
 <section id="aki-find" class="aki-find"><h2>自分のホームをさがす</h2>
 <p class="sec-sub">国の公表データ（WAM NET）に載っている、全国{len(AKI_GH):,}か所のグループホームから選べます。</p>
-<div class="aki-find-form"><label><span>都道府県</span><select id="aki-pref"><option value="">選んでください</option>{"".join(f'<option value="{i}">{E(p)}</option>' for i, p in enumerate(PREFS))}</select></label>
+<div class="aki-find-form"><label><span>都道府県（しぼりこみ）</span><select id="aki-pref"><option value="">全国（すべて）</option>{"".join(f'<option value="{i}">{E(p)}</option>' for i, p in enumerate(PREFS))}</select></label>
 <label><span>ホームの名前・市区町村（一部でも）</span><input id="aki-q" type="search" placeholder="例：さくら、苫小牧市"></label></div>
 <p class="note" id="aki-find-msg" aria-live="polite"></p>
 <ul class="aki-results" id="aki-results"></ul>
@@ -3213,8 +3213,11 @@ def build_aki():
     var norm = function (s) { return (s || "").normalize("NFKC").toLowerCase().replace(/[\\s　]/g, ""); };
     function show() {
       out.textContent = "";
-      if (!list) { msg.textContent = pref.value === "" ? "都道府県を選んでください。" : "読みこんでいます…"; return; }
-      var w = norm(q.value), hits = list.filter(function (x) { return !w || norm(x[1] + x[2]).indexOf(w) >= 0 || x[0] === w; });
+      var w = norm(q.value);
+      if (pref.value === "" && w.length < 2) { msg.textContent = "ホームの名前か市区町村を入れてください（2文字以上）。都道府県でしぼりこむこともできます。"; return; }
+      if (pref.value === "" && !list) { loadAll(); return; }
+      if (!list) { msg.textContent = "読みこんでいます…"; return; }
+      var hits = list.filter(function (x) { return !w || norm(x[1] + x[2]).indexOf(w) >= 0 || x[0] === w; });
       msg.textContent = hits.length ? hits.length + "か所" + (hits.length > 50 ? "（はじめの50か所を出しています。名前を入れてしぼりこんでください）" : "") : "見つかりませんでした。";
       hits.slice(0, 50).forEach(function (x) {
         var li = document.createElement("li"), a = document.createElement("a"), b = document.createElement("b"), sp = document.createElement("span"), go = document.createElement("i");
@@ -3222,6 +3225,18 @@ def build_aki():
         b.textContent = x[1]; sp.textContent = x[2] + "　事業所番号 " + x[0]; go.textContent = "このホームで載せる →";
         a.append(b, sp, go); li.append(a); out.append(li);
       });
+    }
+    // 都道府県を選ばないときは、全国の一覧（gh.json：事業所番号 → [名前, 所在地, 電話]）から名前・市区町村でさがす
+    function loadAll() {
+      if (cache.all) { list = cache.all; show(); return; }
+      msg.textContent = "全国のグループホームを読みこんでいます…";
+      if (cache.loading) return;
+      cache.loading = true;
+      fetch("gh.json").then(function (r) { return r.json(); }).then(function (d) {
+        cache.all = Object.keys(d).map(function (no) { return [no, d[no][0], d[no][1]]; })
+          .sort(function (a, b) { return a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0; });
+        if (pref.value === "") { list = cache.all; show(); }
+      }).catch(function () { cache.loading = false; msg.textContent = "読みこめませんでした。時間をおいてお試しください。"; });
     }
     function load() {
       var k = pref.value;
