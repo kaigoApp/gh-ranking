@@ -253,10 +253,11 @@ def addition_rows(code: str, period: str, rows):
     return out
 
 
-# 公表データの内容が古い・まちがっているとわかった事業所の訂正（事業所番号 → 項目）。電話番号とホームページの URL。
+# 公表データの内容が古い・まちがっているとわかった事業所の訂正（事業所番号 → 項目）。
+# 電話番号・ホームページの URL・事業所名・所在地（市区町村より後）と地図の位置・営業時間。
 # 読むときに置きかえるので、事業所ページ・一覧・検索データ・ダウンロード用のファイルのどこにも元の値は出ない
 FIXES = json.loads((ROOT / "data" / "fixes.json").read_text(encoding="utf-8"))["offices"]
-FIX_FIELDS = ("tel", "url")
+FIX_FIELDS = ("tel", "url", "name", "addr", "lat", "lng", "hours")
 
 
 def apply_fix(r):
