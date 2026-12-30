@@ -33,6 +33,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from services import GROUPS, PREF_SLUGS, PREFS, SERVICES  # noqa: E402
 import ogp  # noqa: E402
 import story  # noqa: E402
+import jobs  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SLIM = ROOT / "data" / "slim"
@@ -48,6 +49,16 @@ SITE_NAME = "ジモふく"
 TAGLINE = "地元の障害福祉が見つかる"
 WATCH_GAPS = ["33", "46", "65", "63", "22", "52"]  # レポートで「ない市区町村」を数えるサービス
 GH = "33"  # 住居数を出すのはグループホームだけ
+AKI_PATH = "aki/"          # グループホームの空き情報のフォーム（送信と公開は site/aki/ の PHP）
+AKI_PENDING_DAYS = 30      # 確認待ちを残す日数（site/aki/common.php の PENDING_DAYS と同じにする）
+AKI_TYPES = ["身体障害", "知的障害", "精神障害", "難病"]   # common.php の TYPES と同じにする
+# トップの「新しい空き情報」。中身は assets/aki.js が aki/list.php から入れる（空きありが1件もなければ出さない）
+AKI_NEW = ('<section id="aki-new" class="aki-new" hidden><h2>新しい空き情報</h2>'
+           '<p class="sec-sub">グループホームの事業所から届いた空き情報です（新しい順）。空き状況は変わるので、見学や入居の前に電話で確かめてください。</p>'
+           '<ul class="aki-new-list"></ul></section>')
+AKI_SEXES = ["男性", "女性", "男女どちらも"]                # common.php の SEXES と同じにする
+AKI_PREF = {}              # 事業所番号 → 都道府県の番号（入口でさがす一覧を都道府県ごとに分ける）
+AKI_GH = {}                # 事業所番号 → [名前, 都道府県と市区町村, 電話]（build_facilities が集める）
 B_CODE = "46"  # 就労継続支援B型（平均工賃を出す）
 GA_ID = "G-1DLDV43DSJ"  # Google アナリティクスの測定 ID（G-…）。空ならアクセス解析のタグを入れない
 
@@ -242,10 +253,11 @@ def addition_rows(code: str, period: str, rows):
     return out
 
 
-# 公表データの内容が古い・まちがっているとわかった事業所の訂正（事業所番号 → 項目）。電話番号とホームページの URL。
+# 公表データの内容が古い・まちがっているとわかった事業所の訂正（事業所番号 → 項目）。
+# 電話番号・ホームページの URL・事業所名・所在地（市区町村より後）と地図の位置・営業時間。
 # 読むときに置きかえるので、事業所ページ・一覧・検索データ・ダウンロード用のファイルのどこにも元の値は出ない
 FIXES = json.loads((ROOT / "data" / "fixes.json").read_text(encoding="utf-8"))["offices"]
-FIX_FIELDS = ("tel", "url")
+FIX_FIELDS = ("tel", "url", "name", "addr", "lat", "lng", "hours")
 
 
 def apply_fix(r):
@@ -321,6 +333,14 @@ def load_kouchin():
 
 
 KOUCHIN, KOUCHIN_URLS = load_kouchin()
+KOUCHIN_N = collections.Counter(k["src"] for k in KOUCHIN.values())   # 資料（都道府県）ごとの事業所数。30か所以上なら工賃のページを作る
+
+
+def kouchin_link(rel, src, text):
+    """都道府県の工賃のページ（report/kouchin/<県>/）へのリンク。ページを作らない県は空。"""
+    if KOUCHIN_N.get(src, 0) < 30 or src not in KOUCHIN_PREF:
+        return ""
+    return f'<a href="{href(rel, f"report/kouchin/{src}/")}">{E(text)}</a>'
 
 
 def wage_text(no):
@@ -522,14 +542,17 @@ LOGO = ('<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2C9.4 2 4 7.3 
         '<circle cx="23.5" cy="6.5" r="3.5" fill="var(--sun)"/></svg>')
 
 
-def page(path: str, title: str, desc: str, hero: str, body: str, scripts: str = "", split=False, og: str = "og/top.png", noindex=False, band: str = "") -> None:
+def page(path: str, title: str, desc: str, hero: str, body: str, scripts: str = "", split=False, og: str = "og/top.png", noindex=False, band: str = "", ld_extra=None) -> None:
     """path は public/ からの相対パス（"s/group-home/" など、末尾スラッシュ）。og はシェア用画像の public/ からのパス。
-    noindex のページ（保存した事業所など、人ごとに中身が変わるページ）は検索に出さず、sitemap にも入れない。"""
+    noindex のページ（保存した事業所など、人ごとに中身が変わるページ）は検索に出さず、sitemap にも入れない。
+    ld_extra はパンくずのほかに入れる構造化データ（dict）。"""
     depth = path.count("/")
     rel = "../" * depth
     canonical = SITE_URL + "/" + urllib.parse.quote(path)
     full_title = title if title.startswith(SITE_NAME) else f"{title}｜{SITE_NAME}"
     ld = breadcrumb_ld(hero, canonical) if path else website_ld()
+    if ld_extra:
+        ld += '\n<script type="application/ld+json">' + json.dumps(ld_extra, ensure_ascii=False).replace("</", "<\\/") + "</script>"
     doc = f"""<!doctype html>
 <html lang="ja">
 <head>
@@ -563,7 +586,7 @@ def page(path: str, title: str, desc: str, hero: str, body: str, scripts: str = 
 <footer class="site-foot"><div class="container">
   <div class="foot-brand">{LOGO}<div><b>{SITE_NAME}</b><span>{TAGLINE}。全国の障害福祉サービスの事業所を、国の公表データからまとめています。</span></div></div>
   <div>出典：独立行政法人福祉医療機構 <a href="https://www.wam.go.jp/content/wamnet/pcpub/top/sfkopendata/">WAM NET「障害福祉サービス等情報公表システムデータのオープンデータ」</a>を加工して作成。最新データ：{E(LATEST_LABEL)}時点。</div>
-  <div><a href="{rel}about/">運営者について</a>　<a href="{rel}report/">レポート</a>　<a href="{rel}news/">障害福祉のニュース</a>　<a href="{rel}contact/">お問い合わせ</a>　<a href="{rel}privacy/">プライバシーとアクセス解析について</a></div>
+  <div><a href="{rel}{AKI_PATH}">グループホームの空き情報を載せる（無料）</a>　<a href="{rel}about/">運営者について</a>　<a href="{rel}report/">レポート</a>　<a href="{rel}news/">障害福祉のニュース</a>　<a href="{rel}contact/">お問い合わせ</a>　<a href="{rel}privacy/">プライバシーとアクセス解析について</a></div>
   <div>事業所数は事業所番号の数です。1つの事業所が複数のサービスを行う場合は、サービスごとに数えています（延べ数）。新規掲載・掲載終了は公表システムへの掲載の有無で判定しており、実際の開設・廃止日とは一致しない場合があります。</div>
 </div></footer>
 <a class="saved-fab noprint" id="saved-fab" href="{rel}saved/" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1.8l2.5 5.2 5.7.8-4.1 4 1 5.6L10 14.7l-5.1 2.7 1-5.6-4.1-4 5.7-.8z" fill="currentColor"/></svg>保存した事業所<b id="saved-n">0</b></a>
@@ -589,6 +612,25 @@ def website_ld() -> str:
     data = {"@context": "https://schema.org", "@type": "WebSite", "name": SITE_NAME,
             "alternateName": SITE_ALT_NAMES, "url": SITE_URL + "/", "inLanguage": "ja"}
     return '\n<script type="application/ld+json">' + json.dumps(data, ensure_ascii=False).replace("</", "<\\/") + "</script>"
+
+
+def fac_ld(name, corp, pref, h0, tel, url, labels):
+    """事業所ページの主役（この事業所）を Google に伝える目印（構造化データ）。ページに出ている名前・所在地・電話・地図の位置だけを書く。"""
+    addr = h0[1] + h0[2]
+    data = {"@context": "https://schema.org", "@type": "LocalBusiness", "name": name, "description": f"{labels}の事業所（運営：{corp}）",
+            "address": {"@type": "PostalAddress", "addressCountry": "JP", "addressRegion": pref,
+                        "streetAddress": addr.removeprefix(pref)} if addr else pref,
+            "parentOrganization": {"@type": "Organization", "name": corp}}
+    if tel:
+        data["telephone"] = tel
+    if h0[3] and h0[4]:
+        try:
+            data["geo"] = {"@type": "GeoCoordinates", "latitude": float(h0[3]), "longitude": float(h0[4])}
+        except ValueError:
+            pass
+    if url:
+        data["sameAs"] = url
+    return data
 
 
 def breadcrumb_ld(hero: str, canonical: str) -> str:
@@ -788,14 +830,31 @@ def build():
     titles = {pi: f"{PREFS[pi]} {pref_total[latest][pi]:,}件（1年で{rates[pi]:+.1f}%）" if rates[pi] is not None else PREFS[pi] for pi in range(47)}
     links = {pi: href("", f"p/{PREF_SLUGS[pi]}/") for pi in range(47)}
     rv = [v for v in rates.values() if v is not None]
+    # トップの帯：見出しがせり上がり、数字が数え上がり、下に「この1年でできたグループホーム」の数が流れる（assets/motion.js）
+    n_new = sum(len(v) for v in new_nos.values())
+    ticker = ""
+    if GH in S and FRESH:
+        fc_t = collections.Counter(S[GH][latest]["offices"][no]["p"] for no in FRESH)
+        def t_items(hidden):
+            att = ' tabindex="-1"' if hidden else ""
+            return ('<span class="lead">この1年でできたグループホーム</span>'
+                    + "".join(f'<a href="{href("", ps_path(pi, GH))}#fresh"{att}>{PREFS[pi]}<b>{fc_t[pi]:,}</b></a>' for pi in range(47) if fc_t.get(pi)))
+        ticker = (f'<div class="ticker"><div class="row"><div class="set">{t_items(False)}</div>'
+                  f'<div class="set" aria-hidden="true">{t_items(True)}</div></div></div>')
     hero = f"""<div class="hero-copy">
   <div class="eyebrow">全国 {len(all_munis):,} の市区町村　{len(codes)} 種類のサービス</div>
-  <h1>地元の障害福祉を、<br>ちゃんと見つける。</h1>
+  <h1><span class="ln"><span>地元の障害福祉を、</span></span><span class="ln"><span><em>ちゃんと見つける。</em></span></span></h1>
   <p class="lede">グループホーム、就労支援、放課後等デイサービスまで。国の公表データをもとに、全国{tot:,}か所の事業所を地域とサービスからさがせます。</p>
   {SEARCH_FORM}
   <a class="map-jump" href="#map"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5l5-2 5 2 5-2v12l-5 2-5-2-5 2z M7.5 3v12 M12.5 5v12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>地図からさがす</a>
+  <a class="aki-hero-new" id="aki-hero-new" href="#aki-new" hidden></a>
+  <a class="aki-hero" href="{AKI_PATH}"><span>グループホームの運営者・事業者の方へ</span><b>空き情報を無料で載せられます</b><i aria-hidden="true">→</i></a>
 </div>
-<span class="photo-note" aria-hidden="true">写真はイメージです</span>"""
+<div class="bignum">
+  <div><b data-count="{tot}">{tot:,}</b><span>全国の事業所（延べ）</span></div>
+  <div><b data-count="{len(all_munis)}">{len(all_munis):,}</b><span>市区町村</span></div>
+  <div><b data-count="{n_new}">{n_new:,}</b><span>この半年に新しく載った事業所</span></div>
+</div>{ticker}"""
     top_map = f"""<div class="top-map" id="map">
   <div class="map-h"><b>地図からさがす</b><span>色が濃いほど、この1年で事業所が増えた都道府県</span></div>
   {tilemap(rates, links, titles, "都道府県を押すと、その地域のページへ移ります。", f"{min(rv):+.1f}%", f"{max(rv):+.1f}%")}
@@ -840,6 +899,7 @@ def build():
         + '</div></div>' for r, rng in regions)
     body = f"""
 {stats}
+{AKI_NEW}
 <section id="purpose"><span id="services"></span><h2>目的からさがす</h2><p class="sec-sub">どんな支援を探しているかを選ぶと、次に地域を選べます。数字は全国の事業所数です。</p>
 <div class="purposes">{"".join(purpose_html)}</div>
 <p class="start-cta"><a href="{START_PATH}"><b>どのサービスを探せばいいかわからない方へ</b><span>年齢とやりたいことを選ぶだけで、探すサービスがわかります。費用のめやす・見学チェックシートもあります。</span></a></p>
@@ -847,6 +907,7 @@ def build():
 <a class="pro-link" href="data/"><span class="eyebrow">お仕事で使う方へ</span><b>地域ごとのくらべ表と、ダウンロードできるデータ</b><span>事業所の運営・相談支援・自治体の計画づくりに。市区町村ごとの事業所数と増え方、半年間に新しく載った事業所の一覧を、Excel で開けるファイルでも配っています。</span><i aria-hidden="true">→</i></a>
 <a class="pro-link" href="report/{latest}/"><span class="eyebrow">レポート</span><b>障害福祉の事業所はどう変わったか（{E(LATEST_LABEL)}）</b><span>増え方、地域の差、入れ替わり、運営法人の変化を、国の公表データからまとめました。データが新しくなるたびに更新します。</span><i aria-hidden="true">→</i></a>
 {fresh_top}
+<a class="pro-link aki-link" href="{AKI_PATH}"><span class="eyebrow">グループホームの運営者・事業者の方へ（無料）</span><b>空き情報を載せませんか</b><span>空いている部屋の数や入居できる方を、ホームのページに載せられます。市区町村の一覧では「空きあり」の印つきで先頭に並びます。会員登録はいりません。</span><i aria-hidden="true">→</i></a>
 <section id="prefs"><h2>地域からさがす</h2><p class="sec-sub">都道府県を選ぶと、市区町村ごとの事業所の一覧へ進めます。数字は全サービスの延べ事業所数です。</p>{top_map}<div class="regions">{prefs_html}</div></section>
 <section class="data-zone"><div class="data-h"><span class="eyebrow">データで見る</span><h2>障害福祉の事業所は、いまも増えています</h2>
 <p class="sec-sub">全サービスの延べ事業所数の推移。{E(label(periods[first_i]))}から<b>{ratio:.2f}倍</b>になりました。初期の数字は、公表システムへの登録が行き渡る前のため少なめに出ている可能性があります。</p></div>
@@ -855,7 +916,7 @@ def build():
 <div class="table-wrap"><table><thead><tr><th class="r">順位</th><th>市区町村</th><th class="r">事業所数</th><th class="r">半年の増減</th></tr></thead><tbody>{inc_rows}</tbody></table></div></div>
 </section>"""
     page("", f"{SITE_NAME}｜{TAGLINE}", f"全国の障害福祉サービス事業所（{LATEST_LABEL}時点 {tot:,}件）を、グループホーム・就労支援・放課後等デイなどサービス別、都道府県・市区町村別にさがせます。国の公表データから自動更新。",
-         hero, body, '<script src="assets/search.js" defer></script>', split=True, band="photo",
+         hero, body, '<script src="assets/search.js" defer></script><script src="assets/motion.js" defer></script><script src="assets/aki.js" defer></script>', split=True, band="motion",
          og=og_image("top", "全国の障害福祉サービス", "地元の障害福祉を、ちゃんと見つける。", tot, "か所",
                      [f"{len(codes)}種類のサービス", f"{len(all_munis):,}の市区町村", "地域と目的からさがせます"]))
 
@@ -1198,9 +1259,12 @@ def build():
     build_saved()
     build_reports(S, codes, periods)
     build_guides(S, codes, periods)
+    build_kouchin(S, periods[-1])
 
     # ---------- 事業所ページ
     build_facilities(S, codes, periods, latest, new_nos)
+    build_aki()   # 事業所ページで集めたグループホームの一覧（AKI_GH）を使うので、事業所ページのあと
+    jobs.build(page, crumbs, PAGES, SITE_NAME)   # 求人（scripts/jobs.py）。事業所の方が自分で送り、運営者が確かめて載せる（PHP は site/kyujin/）
 
     draw_og_images()
 
@@ -1210,18 +1274,41 @@ def build():
     nf = nf.replace("<head>", f'<head>\n<base href="{base_path}">', 1)
     (OUT / "404.html").write_text(nf, encoding="utf-8")
     # sitemap は1ファイル5万件までなので、分けて書き、sitemap.xml をその目次にする
+    # ページの種類ごとにファイルを分けると、Search Console の「ページ」で種類ごとに登録された数が見られる
     chunk = 40000
+    by_kind = collections.defaultdict(list)
+    for p in PAGES:
+        by_kind[sitemap_kind(p)].append(p)
     parts = []
-    for i in range(0, len(PAGES), chunk):
-        urls = "".join(f"<url><loc>{E(SITE_URL + '/' + urllib.parse.quote(p))}</loc></url>\n" for p in PAGES[i:i + chunk])
-        name = f"sitemap-{i // chunk + 1}.xml"
-        (OUT / name).write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n', encoding="utf-8")
-        parts.append(name)
+    for kind in sorted(by_kind, key=lambda k: SITEMAP_KINDS.index(k)):
+        ps = by_kind[kind]
+        for i in range(0, len(ps), chunk):
+            urls = "".join(f"<url><loc>{E(SITE_URL + '/' + urllib.parse.quote(p))}</loc></url>\n" for p in ps[i:i + chunk])
+            name = f"sitemap-{kind}-{i // chunk + 1}.xml"
+            (OUT / name).write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n', encoding="utf-8")
+            parts.append(name)
+        print(f"sitemap {kind}: {len(ps):,}")
     maps = "".join(f"<sitemap><loc>{SITE_URL}/{n}</loc></sitemap>\n" for n in parts)
     (OUT / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{maps}</sitemapindex>\n', encoding="utf-8")
     (OUT / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {SITE_URL}/sitemap.xml\n", encoding="utf-8")
     (OUT / ".nojekyll").write_text("", encoding="utf-8")
     print(f"ページ数: {len(PAGES):,}")
+
+
+SITEMAP_KINDS = ["top", "service", "pref", "muni", "muni-service", "facility", "corp", "data", "report", "guide"]
+
+
+def sitemap_kind(path):
+    """sitemap の分け方。top=トップ、service=サービス別、pref=都道府県、muni=市区町村、muni-service=市区町村×サービス、
+    facility=事業所、corp=法人、data=お仕事で使う方へ・くらしやすさ、report=レポート、guide=はじめての方へ・運営者などの案内。"""
+    seg = path.split("/")[:-1]
+    if not seg:
+        return "top"
+    if seg[0] == "p":
+        if len(seg) == 2 or (len(seg) >= 3 and seg[2] == "s"):
+            return "pref"
+        return "muni" if len(seg) == 3 else "muni-service"
+    return {"s": "service", "f": "facility", "c": "corp", "data": "data", "kurashi": "data", "report": "report"}.get(seg[0], "guide")
 
 
 def join_addr(mname, addr):
@@ -1302,15 +1389,17 @@ def build_muni_services(S, codes, periods, latest, prev, new_nos, pref_munis):
                 k0 = next(KOUCHIN[no] for no, _ in offs if no in KOUCHIN)
                 wage_note = (f'<p class="sec-sub">平均工賃（利用者に支払った工賃の1人あたりの月平均）は、{E(KOUCHIN_PREF.get(k0["src"], pref))}が公表している{E(k0["year"])}の工賃実績から、'
                              f'事業所名で結びつけられた{n_wage}か所に出しています。この{n_wage}か所では、まん中の事業所が<b>月{ws[len(ws) // 2]:,}円</b>です。'
-                             f'金額は事業所の作業や利用日数によって大きく変わるので、見学のときに確かめてください。</p>')
+                             f'金額は事業所の作業や利用日数によって大きく変わるので、見学のときに確かめてください。'
+                             + (lambda a: f'{a}も見られます。' if a else "")(kouchin_link(rel, k0["src"], f'{KOUCHIN_PREF.get(k0["src"], pref)}の工賃が高い事業所と市区町村ごとの平均'))
+                             + '</p>')
             n_eval = sum(1 for no, _ in offs if hyoka_for(no, c))
             if n_eval:
                 wage_note += (f'<p class="sec-sub"><span class="chip eval" style="margin-left:0">第三者評価</span> の印は、東京都の福祉サービス第三者評価を受けて結果が公表されている事業所です（{n_eval}か所）。'
                               f'受けるかどうかは事業所が決めるもので、印がないことはサービスがよくないという意味ではありません。評価の内容は各事業所のページからご覧ください。</p>')
             body = f"""
 <section><h2>{E(mname)}の{E(short)}の一覧</h2>{density}<p class="sec-sub">{cur:,}か所の事業所があります。事業所名を押すと、電話番号や地図のある詳しいページへ移れます。{fresh_note}空き状況や費用などは、各事業所にお問い合わせください。</p>{wage_note}
-{tools}
-<div class="dir"><details open><summary>{E(short)}<span class="c">{len(offs):,}件</span></summary><ul id="flt-list">{items}</ul></details></div>{ido}</section>
+{tools}{'<p class="callout aki-list-note" id="aki-list-note" hidden></p>' if c == GH else ""}
+<div class="dir"><details open><summary>{E(short)}<span class="c">{len(offs):,}件</span></summary><ul id="flt-list">{items}</ul></details></div>{ido}{aki_cta(rel) if c == GH else ""}</section>
 {job_ad("muni_service") if c in WORK_CODES else ""}
 <section><h2>{E(mname)}で{E(short)}を使い始めるまで</h2>{flow_html(c, mname, rel)}</section>
 {area_box(rel, pi, mname, c, per, cur - pv if pv is not None else None, n_new)}
@@ -1320,7 +1409,8 @@ def build_muni_services(S, codes, periods, latest, prev, new_nos, pref_munis):
             new_txt = f"この半年で{n_new}か所が新しく載りました。" if n_new else ""
             page(ms_path(pi, mname, c), f"{mname}の{sname}一覧 {cur:,}か所（{pref}）",
                  f"{pref}{mname}の{sname}の事業所{cur:,}か所の一覧（{LATEST_LABEL}時点）。{new_txt}電話番号・地図・運営法人と、使い始めるまでの流れ。",
-                 hero, body, f'<script src="{rel}assets/filter.js" defer></script>' if len(offs) >= 5 else "", og=muni_og(pi, mname))
+                 hero, body, (f'<script src="{rel}assets/filter.js" defer></script>' if len(offs) >= 5 else "")
+                 + (f'<script src="{rel}assets/aki.js" defer></script>' if c == GH else ""), og=muni_og(pi, mname))
             count += 1
     print(f"市区町村×サービスのページ: {count:,}")
 
@@ -1365,6 +1455,8 @@ def li_attrs(no, o, c, is_new):
         a.append(f'data-cap="{int(o["cap"])}"')
     if c == B_CODE and no in KOUCHIN:
         a.append(f'data-wage="{KOUCHIN[no]["yen"]}"')
+    if c == GH:
+        a.append(f'data-no="{E(no)}"')   # 空き情報（assets/aki.js）を結びつける
     return (" " + " ".join(a)) if a else ""
 
 
@@ -1390,7 +1482,9 @@ def sort_tools(c):
             '<button type="button" data-only="sat" aria-pressed="false">土曜も開いている</button>'
             '<button type="button" data-only="sun" aria-pressed="false">日曜も開いている</button>'
             '<button type="button" data-only="late" aria-pressed="false">17時以降も</button>'
-            '<button type="button" data-only="new" aria-pressed="false">新しく載った所</button></div>'
+            '<button type="button" data-only="new" aria-pressed="false">新しく載った所</button>'
+            + ('<button type="button" data-only="aki" aria-pressed="false" hidden>空きあり</button>' if c == GH else '')
+            + '</div>'
             f'<label class="sort"><span>並べかえ</span><select id="sort-by">{opts}</select></label></div>')
 
 
@@ -1818,7 +1912,8 @@ def build_facilities(S, codes, periods, latest, new_nos):
             info.append(("平均工賃（月額）",
                          f'<b class="tnum">{k["yen"]:,}円</b><br><span class="note">就労継続支援B型で利用者に支払った工賃の1人あたりの月平均です。'
                          f'{E(src)}の公表資料（{E(k["year"])}の工賃実績）より。'
-                         f'<a href="{E(KOUCHIN_URLS.get(k["src"], ""))}" rel="nofollow noopener" target="_blank">資料</a></span>'))
+                         f'<a href="{E(KOUCHIN_URLS.get(k["src"], ""))}" rel="nofollow noopener" target="_blank">資料</a>'
+                         + (lambda a: f'　{a}' if a else "")(kouchin_link(rel, k["src"], f'{src}の工賃ランキング')) + '</span>'))
         hs = list({h["url"]: h for h in hyoka_for(no) if h["c"] in cs}.values())  # 多機能型は1つの評価が2つのサービスに当たる
         if hs:
             info.append(("第三者評価（東京都）",
@@ -1872,7 +1967,8 @@ def build_facilities(S, codes, periods, latest, new_nos):
                           '<div class="around-tiles">' + "".join(f'<div><span>{E(t)}</span><b class="tnum">{v}</b><i>{u}</i></div>' for t, v, u in tiles) + '</div>'
                           f'<p class="around-links">{more}<a href="{rel}kit/?f={E(no)}" rel="nofollow">このページを紹介する（QRコード・バナー）</a></p></section>')
         report = (f'<p class="note fix-link">情報がまちがっているときは、<a href="{rel}contact/?f={E(no)}&amp;fn={urllib.parse.quote(name)}" rel="nofollow">まちがいを知らせる</a>から教えてください。'
-                  f'確かめて、このサイトの表示を直します。</p>')
+                  f'確かめて、このサイトの表示を直します。</p>'
+                  + jobs.fac_link(rel, no))
         corp_more_note = f'<p class="note">ほか{corp_more}件は<a href="{href(rel, corp_path(o["corp_key"]))}">法人のページ</a>へ。</p>' if corp_more > 0 and corp_path(o["corp_key"]) else (f'<p class="note">ほか{corp_more}件。</p>' if corp_more > 0 else "")
         near3 = len(near.find(m, *here, k=10 ** 6, skip={no}, max_km=3.0)) if here else None
         fac_story = story.fac_story(
@@ -1884,11 +1980,16 @@ def build_facilities(S, codes, periods, latest, new_nos):
             fresh=no in FRESH, services=SERVICES, gh=GH, label=label)
         story_sec = (f'<section class="story"><h2>{E(name)}について</h2>{fac_story}'
                      f'<p class="note">{E(LATEST_LABEL)}時点までの国の公表データ（WAM NET）から、ジモふくがまとめました。</p></section>') if fac_story else ""
+        aki_sec = aki_box(rel, no) if GH in cs else ""
+        if GH in cs:
+            AKI_GH[no] = [name, place, tel]
+            AKI_PREF[no] = pi
         body = f"""<div class="fac-cols"><div class="fac-main">
+{aki_sec}
 {story_sec}
 <section><h2>基本情報</h2>
 <div class="table-wrap"><table class="info"><tbody>{info_html}</tbody></table></div>
-<p class="note">{E(LATEST_LABEL)}時点の国の公表データです。空き状況や費用などは、事業所に直接お問い合わせください。</p>{gh_cost if GH in cs else ""}
+<p class="note">{E(LATEST_LABEL)}時点の国の公表データです。空き状況や費用などは、事業所に直接お問い合わせください。</p>{gh_cost if GH in cs else ""}{aki_office_link(rel, no) if GH in cs else ""}
 <p class="note">「保存する」を押すと、<a href="{rel}saved/">保存した事業所</a>のページで、ほかの事業所と並べて比べたり、地図つきの一覧を印刷したりできます。</p>{report}{fav_json}</section>
 {around_gh(*here, mk[1] if mk else "") if GH in cs and here else ""}
 {nb_sec}</div><div class="fac-side">
@@ -1904,8 +2005,21 @@ def build_facilities(S, codes, periods, latest, new_nos):
             title = f"{name}（{place}）の{svc_label(m)}{'など' if len(cs) > 1 else ''}"
         page(path, title,
              f"{name}は{o['corp']}が運営する{place}の{labels}の事業所。所在地、電話番号、同じ法人や同じ地域の事業所。",
-             hero, body, og=muni_og(*mk) if mk else "og/top.png")
+             hero, body, f'<script src="{rel}assets/aki.js" defer></script>' if GH in cs else "", og=muni_og(*mk) if mk else "og/top.png",
+             ld_extra=fac_ld(name, o["corp"], pref, h0, tel, url, labels))
     print(f"施設ページ: {len(offs):,}")
+    # 空き情報のフォーム（aki/send.php）が、受け付けてよい事業所かを確かめる一覧
+    (OUT / "aki").mkdir(parents=True, exist_ok=True)
+    (OUT / "aki" / "gh.json").write_text(json.dumps(AKI_GH, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    by_pref = collections.defaultdict(list)
+    for no in sorted(AKI_GH, key=lambda x: AKI_GH[x][0]):
+        if no in AKI_PREF:
+            nm, place, _ = AKI_GH[no]
+            by_pref[AKI_PREF[no]].append([no, nm, place.removeprefix(PREFS[AKI_PREF[no]])])
+    (OUT / "aki" / "gh").mkdir(exist_ok=True)
+    for pi in range(len(PREFS)):
+        (OUT / "aki" / "gh" / f"{pi}.json").write_text(json.dumps(by_pref.get(pi, []), ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    print(f"空き情報を受け付けるグループホーム: {len(AKI_GH):,}")
     build_gone(S, codes, periods, latest, offs, names, near_html)
     muni_list = sorted({mk for c in codes for mk in S[c][latest]["muni"]})
     # 検索用の索引。事業所が多いので8つに分け、検索欄を触ったときに並行して読み込む。
@@ -2668,6 +2782,9 @@ def build_privacy():
 <p>★で保存した事業所と、書きこんだメモは、お使いの端末のブラウザの中にだけ残ります。{SITE_NAME}には送られません。ブラウザの記録を消すと、保存も消えます。保存した事業所のページの地図は、国土地理院の地図（地理院タイル）を読みこんで表示しています。</p></section>
 <section><h2>お問い合わせで送られた情報</h2>
 <p><a href="{rel}contact/">お問い合わせ</a>で入力されたお名前・メールアドレス・内容は、メールで{SITE_NAME}の運営者に届きます。お返事をするためだけに使い、ほかの目的には使いません。続けて大量に送られるのを防ぐため、送った日時と、IP アドレスを元に戻せない形に変えたものを3日間だけ残します。</p></section>
+<section id="aki"><h2>グループホームの空き情報で送られた情報</h2>
+<p><a href="{rel}{AKI_PATH}">空き情報のフォーム</a>で送られた空き状況・入居できる方・費用のめやす・ひとことは、運営者が確かめたうえで、事業所ページと一覧に載せます。担当者のお名前・連絡先・メールアドレスは、送った方が事業所の職員かを確かめるためと、掲載のお知らせを送るためだけに使い、サイトには載せません。</p>
+<p>送られた内容は{SITE_NAME}のサーバー（エックスサーバー）の公開されていない場所に保存し、運営者にもメールで届きます。確認が終わったもの、または{AKI_PENDING_DAYS}日たったものは消します。続けて大量に送られるのを防ぐため、送った日時と、IP アドレスを元に戻せない形に変えたものを3日間だけ残します。</p></section>
 <section id="report"><h2>地域レポートの受け取りで入力された情報</h2>
 <p><a href="{rel}{AREA_PATH}">地域レポート（無料）</a>の受け取りで入力されたメールアドレス・お立場・法人・団体名・選んだ市区と版は、{SITE_NAME}のサーバー（エックスサーバー）の公開されていない場所に保存し、運営者にもメールで届きます。</p>
 <ul>
@@ -3023,12 +3140,256 @@ def build_kit():
 <p class="kit-badge"><img src="{rel}badge.svg" width="200" height="56" alt="ジモふくに掲載されています"></p>
 <textarea id="kit-code" class="kit-code" rows="3" readonly></textarea>
 <p><button type="button" class="sv-btn sub" id="kit-copy-code">コードをコピー</button></p></section>
+<section id="kit-aki" hidden><h2>グループホームの空き情報を載せる（無料）</h2><p>空いている部屋の数や、入居できる方を、事業所ページに載せられます。入居先を探しているご家族や相談支援専門員の方に見てもらえます。</p>
+<p><a class="btn" id="kit-aki-link" href="{rel}aki/">空き情報を載せる・更新する</a></p></section>
 <section><h2>載っている情報を直したいとき</h2><p>{SITE_NAME}の情報は国の公表データ（WAM NET）から作っています。まちがいは<a id="kit-fix" href="{rel}contact/">お問い合わせ</a>からお知らせください。このサイトの表示を直します。</p></section>
 <div class="kit-card" aria-hidden="true"><div class="kit-card-in"><div><span class="kit-card-eyebrow">くわしい情報はこちら</span><b id="kit-card-name"></b><span>地図・電話番号・近くの事業所</span><span class="kit-card-site">{SITE_NAME}　jimofuku.jp</span></div><div id="kit-card-qr"></div></div></div>
 </div>"""
     script = f'<script src="{rel}assets/qrcode.js" defer></script><script src="{rel}assets/kit.js" defer></script>'
     page("kit/", "事業所の方へ：ページを紹介する（QRコード・バナー）", f"{SITE_NAME}の事業所ページを、QRコードやバナーでチラシ・ホームページから紹介できます（無料）。",
          hero, body, script, noindex=True)
+
+
+def aki_box(rel, no):
+    """事業所ページの空き情報の欄。中身は assets/aki.js が aki/list.php から入れる（届いていなければ出さない）。"""
+    return (f'<section class="aki-box" id="aki-box" data-f="{E(no)}" hidden><h2>空き情報</h2><div class="aki-body"></div>'
+            f'<p class="note">事業所から届いた情報を、{SITE_NAME}が確かめて載せています。空き状況はすぐに変わるので、見学や入居の前に電話で確かめてください。'
+            f'<a href="{rel}{AKI_PATH}?f={E(no)}" rel="nofollow">運営者・事業者の方：空き情報を更新する</a></p></section>')
+
+
+def aki_office_link(rel, no):
+    """事業所ページの、ホームの方への案内（空き情報が載っているときは assets/aki.js が隠す）。"""
+    return (f'<div class="aki-cta" id="aki-cta"><div><span class="eyebrow">このホームの運営者・事業者の方へ（無料）</span><b>空き情報を載せませんか</b>'
+            f'<span>空いている部屋の数や入居できる方を、このページのいちばん上に載せられます。会員登録はいりません。</span></div>'
+            f'<a class="btn" href="{rel}{AKI_PATH}?f={E(no)}" rel="nofollow">空き情報を載せる</a></div>')
+
+
+def aki_cta(rel):
+    return (f'<div class="aki-cta"><div><span class="eyebrow">グループホームの運営者・事業者の方へ（無料）</span><b>空き情報を載せると、この一覧の先頭に並びます</b>'
+            f'<span>「空きあり」の印がつき、入居先を探しているご家族や相談支援専門員の方の目にとまります。会員登録はいりません。</span></div>'
+            f'<a class="btn" href="{href(rel, AKI_PATH)}">くわしく見る・載せる</a></div>')
+
+
+def build_aki():
+    """グループホームの空き情報のフォーム（/aki/?f=事業所番号）。送られた内容は運営者が確かめてから公開する（site/aki/）。"""
+    rel = "../"
+    hero = f"""<div class="hero-copy">
+  {crumbs(rel, [("グループホームの空き情報を載せる", None)])}
+  <div class="eyebrow" style="margin-top:12px">グループホームの運営者・事業者の方へ（無料）</div>
+  <h1>空いているお部屋を、探している人へ。</h1>
+  <p class="lede">{SITE_NAME}に空き情報を載せると、市区町村のグループホーム一覧で「空きあり」の印がつき、先頭に並びます。入居先を探すご家族や相談支援専門員の方が、まず目にするのはあなたのホームです。</p>
+  <ul class="aki-points"><li>掲載は無料</li><li>会員登録なし</li><li>入力は3分ほど</li></ul>
+  <p class="aki-hero-btn"><a class="btn sun" href="#aki-find">自分のホームをさがして載せる</a></p>
+</div>
+<div class="aki-mock" role="img" aria-label="市区町村のグループホーム一覧の見本。空き情報を載せたホームが「空きあり 2室」の印つきで先頭に出ている">
+  <div class="aki-mock-bar"><b>〇〇市のグループホーム</b><span>空きありだけ表示</span></div>
+  <div class="aki-mock-item on"><b>グループホームひだまり</b><small>〇〇市 △△町</small><em>空きあり<strong>2</strong>室</em>
+    <p><span>女性</span><span>知的障害</span><span>精神障害</span><span>体験入居できる</span><span>月 約6万円</span></p></div>
+  <div class="aki-mock-item"><b>グループホーム あおば</b><small>〇〇市 □□町</small></div>
+  <div class="aki-mock-item"><b>ハウスみなみ</b><small>〇〇市 ◇◇</small></div>
+  <div class="aki-mock-note">表示の見本です（ホーム名・内容は架空です）</div>
+</div>"""
+    sexes = "".join(f'<label class="aki-opt"><input type="radio" name="sex" value="{E(x)}" required> {E(x)}</label>' for x in AKI_SEXES)
+    types = "".join(f'<label class="aki-opt"><input type="checkbox" name="types[]" value="{E(x)}"> {E(x)}</label>' for x in AKI_TYPES)
+    rooms = "".join(f'<option value="{n}">{n}室</option>' for n in range(1, 11)) + '<option value="11">11室以上</option>'
+    body = f"""
+<div id="aki-land">
+<div class="stats aki-stats">
+  <div><span class="v">{len(AKI_GH):,}</span><span class="k">{SITE_NAME}に載っている全国のグループホーム</span></div>
+  <div><span class="v">{len(FRESH):,}</span><span class="k">この1年で新しく公表データに載ったグループホーム</span></div>
+  <div><span class="v">0円</span><span class="k">掲載の費用。会員登録もいりません</span></div>
+  <div><span class="v">3分</span><span class="k">入力にかかる時間のめやす</span></div>
+</div>
+<section><h2>載せると、選ばれるきっかけが増えます</h2>
+<p class="sec-sub">この1年で新しく載ったグループホームは{len(FRESH):,}か所。地域に選択肢が増えるほど、「いま入れるホーム」がひと目でわかることが、問い合わせのきっかけになります。</p><div class="aki-merits">
+  <div><b>探している人の目にとまる</b><span>ホームのページのいちばん上に「空きあり　○室」と、入居できる方・受け入れる障害・費用のめやすが出ます。</span></div>
+  <div><b>一覧の先頭に並ぶ</b><span>市区町村のグループホームの一覧で「空きあり」の印がつき、先頭に並びます。「空きあり」だけにしぼりこむこともできます。</span></div>
+  <div><b>無料・登録なし・すぐ更新</b><span>入力は3分ほど。満室になったら「いまは空きなし」で送り直すだけです。前に送った内容が入った状態で始まります。</span></div>
+</div></section>
+<section><h2>こんな方に届きます</h2>
+<p class="sec-sub">グループホームをさがす人は、住んでいる市区町村の一覧からホームを比べます。</p>
+<div class="aki-reach">
+  <div><i>家</i><b>入居先をさがすご本人・ご家族</b><span>近くで、いま入れるホームを知りたい方</span></div>
+  <div><i>相</i><b>相談支援専門員の方</b><span>利用者さんに合う空きを、すばやく見つけたい方</span></div>
+  <div><i>引</i><b>引っ越しを考えている方</b><span>引っ越し先の地域で暮らせる場所を調べる方</span></div>
+</div></section>
+<section><h2>載せるまでの流れ</h2><ol class="aki-steps">
+  <li><b>ホームをさがす</b><span>下の「自分のホームをさがす」で、都道府県とホームの名前から選びます。</span></li>
+  <li><b>空き情報を入力して送る</b><span>空いている部屋の数、入居できる方、受け入れる障害などを入れて送ります。</span></li>
+  <li><b>{SITE_NAME}が確かめて載せる</b><span>運営者が内容を確かめてから載せます。はじめてのホームには、なりすましを防ぐため、公表されている電話番号へ確認のお電話をすることがあります。</span></li>
+</ol>
+<div class="aki-fresh"><b>情報はいつも新しく</b><span>古い空き情報で問い合わせが空振りにならないよう、更新から日がたつと表示が変わります。</span>
+  <ol><li><strong>0〜60日</strong>そのまま表示</li><li><strong>60日〜</strong>「いまの状況とちがう可能性があります」と表示</li><li><strong>120日〜</strong>表示されなくなります</li></ol></div>
+</section>
+<section id="aki-find" class="aki-find"><h2>自分のホームをさがす</h2>
+<p class="sec-sub">国の公表データ（WAM NET）に載っている、全国{len(AKI_GH):,}か所のグループホームから選べます。</p>
+<div class="aki-find-form"><label><span>都道府県（しぼりこみ）</span><select id="aki-pref"><option value="">全国（すべて）</option>{"".join(f'<option value="{i}">{E(p)}</option>' for i, p in enumerate(PREFS))}</select></label>
+<label><span>ホームの名前・市区町村（一部でも）</span><input id="aki-q" type="search" placeholder="例：さくら、苫小牧市"></label></div>
+<p class="note" id="aki-find-msg" aria-live="polite"></p>
+<ul class="aki-results" id="aki-results"></ul>
+<p class="note">見つからないときは、事業所番号（10けた）を入れてもさがせます。それでも見つからないときは、公表データにまだ載っていない可能性があります。<a href="{rel}contact/">お問い合わせ</a>からお知らせください。</p></section>
+<section><h2>よくあるご質問</h2><div class="faq">
+  <details><summary>本当に無料ですか？</summary><p>はい、無料です。会員登録やログインもいりません。</p></details>
+  <details><summary>満室になったら、どうすればいいですか？</summary><p>同じ手順で、「いまは空きなし（満室）」を選んで送ってください。ページに「いまは空きなし」と出ます。ご家族が問い合わせ先をしぼりやすくなります。</p></details>
+  <details><summary>どれくらいで載りますか？</summary><p>運営者が確かめてから載せるので、数日かかることがあります。載せたら、入力されたメールアドレスにお知らせします。</p></details>
+  <details><summary>しばらく更新しないと、どうなりますか？</summary><p>60日たつと「いまの状況とちがう可能性があります」と出て、120日たつと表示されなくなります。空き状況が変わったときに送り直してください。</p></details>
+  <details><summary>載せるのをやめたいときは？</summary><p><a href="{rel}contact/">お問い合わせ</a>から、ホームの名前を書いてお知らせください。すぐに外します。</p></details>
+  <details><summary>法人でいくつもホームがあります</summary><p>ホーム（事業所番号）ごとに送ってください。ホームのページの「空き情報を載せる」からも開けます。</p></details>
+</div></section>
+</div>
+<section id="aki-form-sec" hidden><h2>入力してください</h2>
+<p class="kit-name">ホーム：<b id="aki-name"></b>（事業所番号 <span id="aki-no"></span>）</p>
+<p class="callout" id="aki-now" hidden></p>
+<form class="form aki-form" method="post" action="send.php" id="aki-form">
+  <input type="hidden" name="f" value="">
+  <fieldset class="wide aki-fs"><legend>いまの空き状況<span class="req">必須</span></legend>
+    <label class="aki-opt"><input type="radio" name="status" value="open" required checked> 空きあり</label>
+    <label class="aki-opt"><input type="radio" name="status" value="full"> いまは空きなし（満室）</label></fieldset>
+  <div class="wide aki-open">
+    <div class="form-row">
+      <label><span>空いている部屋の数<span class="req">必須</span></span><select name="rooms">{rooms}</select></label>
+      <fieldset class="aki-fs"><legend>体験入居<span class="req">必須</span></legend>
+        <label class="aki-opt"><input type="radio" name="trial" value="yes" checked> できる</label>
+        <label class="aki-opt"><input type="radio" name="trial" value="no"> できない・相談</label></fieldset>
+    </div>
+    <fieldset class="aki-fs"><legend>入居できる方<span class="req">必須</span></legend>{sexes}</fieldset>
+    <fieldset class="aki-fs"><legend>受け入れる障害（あてはまるものすべて）<span class="req">必須</span></legend>{types}</fieldset>
+    <label><span>1か月の費用のめやす<span class="opt">任意</span></span><input name="cost" maxlength="40" placeholder="例：家賃・食費・光熱水費などで 月8万円ほど"></label>
+    <label><span>ひとこと<span class="opt">任意・300字まで</span></span><textarea name="note" maxlength="300" placeholder="例：駅から徒歩10分。日中活動先への送迎があります。見学はいつでもどうぞ。"></textarea></label>
+  </div>
+  <fieldset class="wide aki-fs aki-who"><legend>送る方について（サイトには載せません）</legend>
+    <label><span>担当者のお名前<span class="req">必須</span></span><input name="person" maxlength="60" required autocomplete="name"></label>
+    <label><span>確認の連絡先（電話番号）<span class="req">必須</span></span><input name="contact" maxlength="100" required inputmode="tel" autocomplete="tel"></label>
+    <label class="wide"><span>メールアドレス<span class="opt">任意</span></span><input name="email" type="email" maxlength="254" autocomplete="email" inputmode="email"><small class="note">載せたときに、お知らせをお送りします。</small></label>
+  </fieldset>
+  <label class="wide aki-agree"><input type="checkbox" name="agree" value="1" required> この事業所の職員（または運営法人の者）として送ります</label>
+  <div class="hp" aria-hidden="true"><label>空けておいてください<input name="website" tabindex="-1" autocomplete="off"></label></div>
+  <input type="hidden" name="e" value="0">
+  <p class="note">送った内容は、{SITE_NAME}の運営者が確かめてから載せます（数日かかることがあります）。はじめての事業所には、なりすましを防ぐため、公表されている事業所の電話番号へ確認のお電話をすることがあります。入居者の方の個人情報は書かないでください。入力された情報の扱いは<a href="{rel}privacy/#aki">プライバシーについて</a>をご覧ください。</p>
+  <button class="btn" type="submit">送る</button>
+  <noscript><p class="callout">送るには、ブラウザの JavaScript を有効にしてください。</p></noscript>
+</form></section>"""
+    script = """<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  // 入口：都道府県ごとの一覧（gh/<番号>.json）から、名前・市区町村・事業所番号でさがす
+  function findHome() {
+    var pref = $("aki-pref"), q = $("aki-q"), out = $("aki-results"), msg = $("aki-find-msg"), cache = {}, list = null;
+    var norm = function (s) { return (s || "").normalize("NFKC").toLowerCase().replace(/[\\s　]/g, ""); };
+    function show() {
+      out.textContent = "";
+      var w = norm(q.value);
+      if (pref.value === "" && w.length < 2) { msg.textContent = "ホームの名前か市区町村を入れてください（2文字以上）。都道府県でしぼりこむこともできます。"; return; }
+      if (pref.value === "" && !list) { loadAll(); return; }
+      if (!list) { msg.textContent = "読みこんでいます…"; return; }
+      var hits = list.filter(function (x) { return !w || norm(x[1] + x[2]).indexOf(w) >= 0 || x[0] === w; });
+      msg.textContent = hits.length ? hits.length + "か所" + (hits.length > 50 ? "（はじめの50か所を出しています。名前を入れてしぼりこんでください）" : "") : "見つかりませんでした。";
+      hits.slice(0, 50).forEach(function (x) {
+        var li = document.createElement("li"), a = document.createElement("a"), b = document.createElement("b"), sp = document.createElement("span"), go = document.createElement("i");
+        a.href = "?f=" + encodeURIComponent(x[0]);
+        b.textContent = x[1]; sp.textContent = x[2] + "　事業所番号 " + x[0]; go.textContent = "このホームで載せる →";
+        a.append(b, sp, go); li.append(a); out.append(li);
+      });
+    }
+    // 都道府県を選ばないときは、全国の一覧（gh.json：事業所番号 → [名前, 所在地, 電話]）から名前・市区町村でさがす
+    function loadAll() {
+      if (cache.all) { list = cache.all; show(); return; }
+      msg.textContent = "全国のグループホームを読みこんでいます…";
+      if (cache.loading) return;
+      cache.loading = true;
+      fetch("gh.json").then(function (r) { return r.json(); }).then(function (d) {
+        cache.all = Object.keys(d).map(function (no) { return [no, d[no][0], d[no][1]]; })
+          .sort(function (a, b) { return a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0; });
+        if (pref.value === "") { list = cache.all; show(); }
+      }).catch(function () { cache.loading = false; msg.textContent = "読みこめませんでした。時間をおいてお試しください。"; });
+    }
+    function load() {
+      var k = pref.value;
+      list = null;
+      if (k === "") { show(); return; }
+      if (cache[k]) { list = cache[k]; show(); return; }
+      show();
+      fetch("gh/" + k + ".json").then(function (r) { return r.json(); }).then(function (d) { cache[k] = d; if (pref.value === k) { list = d; show(); } })
+        .catch(function () { msg.textContent = "読みこめませんでした。時間をおいてお試しください。"; });
+    }
+    pref.addEventListener("change", load);
+    q.addEventListener("input", function () {
+      // 事業所番号（10けた）なら、都道府県（先頭2けた）を選んでおく
+      var v = norm(q.value);
+      if (/^\\d{10}$/.test(v) && +v.slice(0, 2) >= 1 && +v.slice(0, 2) <= 47 && pref.value !== String(+v.slice(0, 2) - 1)) { pref.value = String(+v.slice(0, 2) - 1); load(); return; }
+      show();
+    });
+    if (pref.value !== "") load(); else show();
+  }
+  var no = new URLSearchParams(location.search).get("f") || "";
+  if (!/^[0-9A-Za-z]{1,20}$/.test(no)) { findHome(); return; }
+  $("aki-land").hidden = true;
+  document.body.classList.add("aki-fill");
+  var f = $("aki-form"), t0 = Date.now();
+  f.elements.f.value = no;
+  $("aki-no").textContent = no;
+  var openBox = f.querySelector(".aki-open");
+  function sync() {
+    var open = f.elements.status.value === "open";
+    openBox.hidden = !open;
+    f.elements.rooms.required = open;
+    [].forEach.call(f.querySelectorAll('[name=sex]'), function (x) { x.required = open; });
+  }
+  [].forEach.call(f.elements.status, function (r) { r.addEventListener("change", sync); });
+  sync();
+  f.addEventListener("submit", function (ev) {
+    if (f.elements.status.value === "open" && !f.querySelector('[name="types[]"]:checked')) {
+      ev.preventDefault();
+      alert("受け入れる障害の種類を1つ以上選んでください。");
+      return;
+    }
+    f.elements.e.value = Date.now() - t0;
+    f.querySelector("button[type=submit]").disabled = true;
+  });
+  window.addEventListener("pageshow", function () { f.querySelector("button[type=submit]").disabled = false; });
+  // 事業所ページから名前を読み、グループホームかを確かめる
+  fetch("../f/" + no + "/", { cache: "no-cache" }).then(function (r) { return r.ok ? r.text() : ""; }).then(function (t) {
+    var m = t.match(/<script type="application\\/json" id="fav-data">([\\s\\S]*?)<\\/script>/);
+    if (!m || t.indexOf('id="aki-box"') < 0) { $("aki-land").hidden = false; document.body.classList.remove("aki-fill"); findHome(); return; }
+    $("aki-name").textContent = JSON.parse(m[1]).name;
+    $("aki-form-sec").hidden = false;
+  }).catch(function () { $("aki-land").hidden = false; document.body.classList.remove("aki-fill"); findHome(); });
+  // いま載っている内容があれば、入力欄に入れておく（更新しやすいように）
+  fetch("list.php", { cache: "no-cache" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+    var a = d && d.f && d.f[no];
+    if (!a) return;
+    var y = a.date.split("-");
+    $("aki-now").textContent = "いま載っている内容（" + y[0] + "年" + (+y[1]) + "月" + (+y[2]) + "日）を入れてあります。変わったところを直して送ってください。";
+    $("aki-now").hidden = false;
+    f.elements.status.value = a.status;
+    if (a.status === "open") {
+      f.elements.rooms.value = String(Math.min(a.rooms, 11));
+      f.elements.sex.value = a.sex;
+      f.elements.trial.value = a.trial ? "yes" : "no";
+      [].forEach.call(f.querySelectorAll('[name="types[]"]'), function (x) { x.checked = (a.types || []).indexOf(x.value) >= 0; });
+      f.elements.cost.value = a.cost || "";
+      f.elements.note.value = a.note || "";
+    }
+    sync();
+  }).catch(function () {});
+})();
+</script>"""
+    page(AKI_PATH, "グループホームの空き情報を載せる（無料）",
+         f"グループホームの空き状況（空室数・入居できる方・受け入れる障害・費用のめやす）を、{SITE_NAME}のホームのページに無料で載せられます。会員登録なし。入居先を探すご家族や相談支援専門員の方に届きます。",
+         hero, body, script, split=True)
+    for n in ("common.php", "send.php", "ok.php", "list.php"):
+        shutil.copy(ROOT / "site" / "aki" / n, OUT / AKI_PATH / n)
+
+    rel = "../../"
+    hero = f"""<div>
+  {crumbs(rel, [("グループホームの空き情報を載せる", href(rel, AKI_PATH)), ("受け付けました", None)])}
+  <h1>受け付けました</h1>
+</div>"""
+    body = f"""<section class="form-done"><p>空き情報をお送りいただき、ありがとうございます。{SITE_NAME}の運営者が内容を確かめてから、事業所ページに載せます。数日かかることがありますので、お待ちください。</p>
+<p>はじめての事業所には、公表されている事業所の電話番号へ、確認のお電話をすることがあります。</p>
+<p>空き状況が変わったとき（満室になったときも）は、事業所ページの「空き情報を載せる・更新する」から、もう一度お送りください。</p>
+<p><a href="{rel}">トップページへもどる</a></p></section>"""
+    page(AKI_PATH + "thanks/", "受け付けました", "グループホームの空き情報を受け付けました。", hero, body, noindex=True)
 
 
 def start_links(rel, here):
@@ -3323,7 +3684,8 @@ def guide_cta(rel, frm, lead):
 def guide_links(rel, here):
     items = [(KISEI_PATH, "新しく開けない市区町村は？ 障害福祉の総量規制まとめ"),
              (GH2027_PATH, "グループホームは2027年4月から総量規制の対象に"),
-             (RANKING_PATH, "人口あたりの事業所が多い市・少ない市ランキング")]
+             (RANKING_PATH, "人口あたりの事業所が多い市・少ない市ランキング"),
+             (KOUCHIN_PATH, "就労継続支援B型の工賃ランキング（都道府県別の平均と工賃が高い事業所）")]
     lis = "".join(f'<li><a href="{href(rel, p_)}"><b>{E(t)}</b></a></li>' for p_, t in items if p_ != here)
     return f'<section><h2>ほかの読み物</h2><ul class="report-list">{lis}</ul></section>'
 
@@ -3473,6 +3835,124 @@ def build_guides(S, codes, periods):
                                  ("人口あたりの事業所数ランキング", "放デイ・グループホーム・B型", asof)))
 
 
+KOUCHIN_PATH = "report/kouchin/"   # 読み物：就労継続支援B型の工賃（都道府県の公表資料から）
+# 並びと平均に入れる金額の範囲。月20万円を超える金額（年額や読み取りのまちがいと思われる）と、月1,000円未満は外す
+KOUCHIN_MIN, KOUCHIN_MAX = 1000, 200000
+
+
+def build_kouchin(S, latest):
+    """就労継続支援B型の工賃が高い事業所と、市区町村ごとの平均。都道府県の工賃実績の資料がある都道府県だけ。
+    低い順の並びは作らない（工賃は作業の内容や利用者の状態で変わり、低いことがよくないという意味ではないため）。"""
+    if B_CODE not in S or latest not in S[B_CODE] or not KOUCHIN:
+        return
+    offices = S[B_CODE][latest]["offices"]
+    by_src = collections.defaultdict(list)   # 資料（都道府県） → [(金額, 事業所番号, o)]
+    for no, k in KOUCHIN.items():
+        o = offices.get(no)
+        if o and k["src"] in KOUCHIN_PREF and KOUCHIN_MIN <= k["yen"] <= KOUCHIN_MAX:
+            by_src[k["src"]].append((k["yen"], no, o))
+    srcs = [s for s in PREF_SLUGS if KOUCHIN_N.get(s, 0) >= 30 and by_src.get(s)]
+    if not srcs:
+        return
+
+    def fac_cell(rel, no, o):
+        fp = fac_path(no)
+        nm = E(display_name(o))
+        mk = next(iter(o["munis"]), None)
+        place = E(mk[1]) if mk else ""
+        return (f'<a href="{href(rel, fp)}">{nm}</a>' if fp else nm) + f'<small>{place}｜{E(o["corp"])}</small>'
+
+    def yen(v):
+        return f"{v:,}円"
+
+    def stats(rows):
+        ys = sorted(r[0] for r in rows)
+        return dict(n=len(ys), avg=round(sum(ys) / len(ys)), med=ys[len(ys) // 2],
+                    over3=sum(1 for y in ys if y >= 30000), over5=sum(1 for y in ys if y >= 50000))
+
+    head = '<thead><tr><th class="r">順位</th><th>事業所</th><th class="r">平均工賃（月額）</th></tr></thead>'
+    note = ('<section><h2>この数字の見方</h2><ul>'
+            '<li>平均工賃は、就労継続支援B型の事業所が利用者に支払った工賃の、1人あたりの月の平均です。各都道府県が毎年公表している「工賃実績」の資料から取り、事業所名・法人名・市区町村で国の公表データの事業所に結びつけています。結びつかなかった事業所は入っていません。</li>'
+            '<li>工賃は、作業の内容や、通う日数・時間、利用者の方の状態によって大きく変わります。工賃が低いことは、その事業所がよくないという意味ではありません。通いやすさや雰囲気など、見学して確かめることが大切です。</li>'
+            '<li>資料の年度より後に、金額が変わっている場合があります。くわしくは事業所にお問い合わせください。</li>'
+            f'<li>月{KOUCHIN_MAX // 10000}万円を超える金額と月{KOUCHIN_MIN:,}円未満の金額は、資料の読み取りのまちがいの可能性があるため、並びと平均から外しています。</li></ul></section>')
+
+    # ---------- 都道府県ごと
+    pref_rows = []
+    for s in srcs:
+        rows = sorted(by_src[s], key=lambda r: -r[0])
+        pi = PREF_SLUGS.index(s)
+        pref = PREFS[pi]
+        year = collections.Counter(KOUCHIN[r[1]]["year"] for r in rows).most_common(1)[0][0]
+        st = stats(rows)
+        path = f"{KOUCHIN_PATH}{s}/"
+        rel = "../../../"
+        top = "".join(f'<tr><td class="r tnum">{i}</td><td>{fac_cell(rel, no, o)}</td><td class="r tnum">{yen(y)}</td></tr>'
+                      for i, (y, no, o) in enumerate(rows[:30], 1))
+        by_m = collections.defaultdict(list)
+        for r in rows:
+            mk = next(iter(r[2]["munis"]), None)
+            if mk:
+                by_m[mk].append(r)
+        mrows = sorted(((stats(v), mk) for mk, v in by_m.items() if len(v) >= 3), key=lambda x: -x[0]["avg"])
+        mtab = "".join(
+            f'<tr><td><a href="{href(rel, ms_path(*mk, B_CODE))}">{E(mk[1])}</a></td><td class="r tnum">{yen(t["avg"])}</td>'
+            f'<td class="r tnum">{yen(t["med"])}</td><td class="r tnum">{t["n"]:,}</td></tr>' for t, mk in mrows)
+        src_url = KOUCHIN_URLS.get(s, "")
+        hero = f"""<div>
+  {crumbs(rel, [("レポート", href(rel, "report/")), ("B型の工賃", href(rel, KOUCHIN_PATH)), (pref, None)])}
+  <div class="eyebrow" style="margin-top:12px">数字ならジモふく　{E(pref)}の{E(year)}工賃実績から</div>
+  <h1>{E(pref)}の就労継続支援B型　工賃が高い事業所と市区町村の平均</h1>
+  <p class="lede">{E(pref)}が公表している工賃実績（{E(year)}）から、{st["n"]:,}か所の就労継続支援B型の平均工賃（月額）をまとめました。平均は{yen(st["avg"])}、真ん中の事業所は{yen(st["med"])}です。</p>
+</div>"""
+        body = f"""
+<section><h2>{E(pref)}の工賃のようす</h2>
+<div class="around-tiles"><div><span>平均工賃（月額）の平均</span><b class="tnum">{st["avg"]:,}</b><i>円</i></div>
+<div><span>真ん中の事業所（中央値）</span><b class="tnum">{st["med"]:,}</b><i>円</i></div>
+<div><span>月3万円以上の事業所</span><b class="tnum">{st["over3"]:,}</b><i>か所</i></div>
+<div><span>月5万円以上の事業所</span><b class="tnum">{st["over5"]:,}</b><i>か所</i></div></div>
+<p class="note">対象：工賃実績の資料にあり、国の公表データの事業所と結びついた{st["n"]:,}か所。{f'<a href="{E(src_url)}" rel="nofollow noopener" target="_blank">{E(pref)}の資料</a>' if src_url else ""}</p></section>
+<section><h2>工賃が高い事業所（上位30）</h2><p class="sec-sub">事業所名を押すと、電話番号や地図のあるページへ移れます。</p>
+<div class="table-wrap"><table>{head}<tbody>{top}</tbody></table></div></section>
+{f'<section><h2>市区町村ごとの平均工賃</h2><p class="sec-sub">資料にある事業所が3か所以上の市区町村です。市区町村名を押すと、そこの就労継続支援B型の一覧が見られます。</p><div class="table-wrap"><table><thead><tr><th>市区町村</th><th class="r">平均</th><th class="r">中央値</th><th class="r">事業所</th></tr></thead><tbody>{mtab}</tbody></table></div></section>' if mtab else ""}
+{note}
+<section><h2>{E(pref)}の就労継続支援B型をさがす</h2><p><a href="{href(rel, ps_path(pi, B_CODE))}">{E(pref)}の就労継続支援B型（市区町村別の数）</a></p></section>"""
+        page(path, f"{pref}の就労継続支援B型 工賃ランキング（{year}）｜市区町村ごとの平均も",
+             f"{pref}の就労継続支援B型{st['n']:,}か所の平均工賃（月額、{year}の工賃実績）。平均{st['avg']:,}円、工賃が高い事業所の上位30と、市区町村ごとの平均。",
+             hero, body, og=og_image(f"kouchin-{s}", "数字ならジモふく", f"{pref}のB型の工賃", st["avg"], "円",
+                                     ("平均工賃（月額）の平均", "工賃が高い事業所・市区町村の平均", f"{year}の工賃実績")))
+        pref_rows.append((s, pi, pref, year, st))
+
+    # ---------- まとめのページ
+    rel = "../../"
+    allrows = sorted((r for s in srcs for r in by_src[s]), key=lambda r: -r[0])
+    top = "".join(f'<tr><td class="r tnum">{i}</td><td>{fac_cell(rel, no, o)}<small>{E(PREFS[o["p"]])}</small></td><td class="r tnum">{yen(y)}</td></tr>'
+                  for i, (y, no, o) in enumerate(allrows[:20], 1))
+    ptab = "".join(
+        f'<tr><td><a href="{href(rel, KOUCHIN_PATH + s + "/")}">{E(pref)}</a><small>{E(year)}</small></td><td class="r tnum">{yen(st["avg"])}</td>'
+        f'<td class="r tnum">{yen(st["med"])}</td><td class="r tnum">{st["n"]:,}</td></tr>'
+        for s, pi, pref, year, st in sorted(pref_rows, key=lambda x: -x[4]["avg"]))
+    n_all = sum(x[4]["n"] for x in pref_rows)
+    hero = f"""<div>
+  {crumbs(rel, [("レポート", href(rel, "report/")), ("B型の工賃", None)])}
+  <div class="eyebrow" style="margin-top:12px">数字ならジモふく　都道府県の工賃実績から</div>
+  <h1>就労継続支援B型の工賃　都道府県別の平均と、工賃が高い事業所</h1>
+  <p class="lede">{len(pref_rows)}都道府県が公表している工賃実績から、{n_all:,}か所の就労継続支援B型の平均工賃（月額）をまとめました。都道府県名を押すと、工賃が高い事業所と市区町村ごとの平均が見られます。</p>
+</div>"""
+    body = f"""
+<section><h2>都道府県ごとの平均工賃</h2><p class="sec-sub">ジモふくが資料を読めた都道府県です。資料の年度は都道府県によって違います。</p>
+<div class="table-wrap"><table><thead><tr><th>都道府県</th><th class="r">平均</th><th class="r">中央値</th><th class="r">事業所</th></tr></thead><tbody>{ptab}</tbody></table></div></section>
+<section><h2>工賃が高い事業所（{len(pref_rows)}都道府県の上位20）</h2>
+<div class="table-wrap"><table>{head}<tbody>{top}</tbody></table></div></section>
+{note}
+{guide_links(rel, KOUCHIN_PATH)}"""
+    page(KOUCHIN_PATH, "就労継続支援B型の工賃ランキング｜都道府県別の平均と工賃が高い事業所",
+         f"{len(pref_rows)}都道府県の工賃実績から、就労継続支援B型{n_all:,}か所の平均工賃（月額）を都道府県別・市区町村別にまとめ、工賃が高い事業所を並べました。",
+         hero, body, og=og_image("kouchin", "数字ならジモふく", "B型の工賃ランキング", None, "",
+                                 ("都道府県別の平均工賃", "工賃が高い事業所", f"{len(pref_rows)}都道府県の工賃実績から")))
+    print(f"工賃のページ: {len(pref_rows) + 1}")
+
+
 def report_path(p):
     return f"report/{p}/"
 
@@ -3500,7 +3980,8 @@ def build_reports(S, codes, periods):
          f'<section><h2>開設を考える方への読み物</h2><ul class="report-list">'
          f'<li><a href="{href(rel, KISEI_PATH)}"><b>新しく開けない市区町村は？ 障害福祉の総量規制まとめ</b><span>対象のサービス、規制があるとわかっている市、自分の地域の確かめ方</span></a></li>'
          f'<li><a href="{href(rel, GH2027_PATH)}"><b>グループホームは2027年4月から総量規制の対象に</b><span>何が変わるか、例外、全国の数の推移</span></a></li>'
-         f'<li><a href="{href(rel, RANKING_PATH)}"><b>人口あたりの事業所が多い市・少ない市ランキング</b><span>放課後等デイ・グループホーム・就労B型</span></a></li></ul></section>'
+         f'<li><a href="{href(rel, RANKING_PATH)}"><b>人口あたりの事業所が多い市・少ない市ランキング</b><span>放課後等デイ・グループホーム・就労B型</span></a></li>'
+         f'<li><a href="{href(rel, KOUCHIN_PATH)}"><b>就労継続支援B型の工賃ランキング</b><span>都道府県別の平均、市区町村ごとの平均、工賃が高い事業所</span></a></li></ul></section>'
          f'<section><h2>時点ごとのレポート</h2><ul class="report-list">{items}</ul></section>')
     build_area_reports()
 
