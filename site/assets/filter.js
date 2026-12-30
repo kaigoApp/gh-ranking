@@ -17,6 +17,7 @@
     sun: d => d.sun === '1',
     late: d => +d.end >= 17 * 60,
     new: d => d.new === '1',
+    aki: d => d.aki === '1',   // 空き情報（assets/aki.js があとから印をつける）
   };
 
   // 中身のない条件は出さない（例：その地域で定休日の情報がほとんどない）
@@ -45,14 +46,15 @@
       if (hit) n++;
     }
     const key = sortBy ? sortBy.value : '';
+    // おすすめ順では、空き情報が届いているホームを先頭に（aki.js と同じ並び）
     const sorted = key
       ? [...items].sort((a, b) => (+b.d[key] || -1) - (+a.d[key] || -1) || a.i - b.i)
-      : items;
+      : [...items].sort((a, b) => (b.d.aki === '1') - (a.d.aki === '1') || a.i - b.i);
     sorted.forEach(x => list.appendChild(x.li));
     const filtered = words.length || only.size;
     if (count) count.textContent = filtered ? `${n}件 / ${total}` : total;
     note.textContent = filtered ? `${n}件` : '';
-    if (filtered && only.size) note.textContent += '（定休日や時間の情報がない事業所は出ません）';
+    if (filtered && only.size && !(only.size === 1 && only.has('aki'))) note.textContent += '（定休日や時間の情報がない事業所は出ません）';
   }
 
   input.addEventListener('input', apply);
