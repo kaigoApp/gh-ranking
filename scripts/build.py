@@ -1410,7 +1410,8 @@ def build_muni_services(S, codes, periods, latest, prev, new_nos, pref_munis):
             page(ms_path(pi, mname, c), f"{mname}の{sname}一覧 {cur:,}か所（{pref}）",
                  f"{pref}{mname}の{sname}の事業所{cur:,}か所の一覧（{LATEST_LABEL}時点）。{new_txt}電話番号・地図・運営法人と、使い始めるまでの流れ。",
                  hero, body, (f'<script src="{rel}assets/filter.js" defer></script>' if len(offs) >= 5 else "")
-                 + (f'<script src="{rel}assets/aki.js" defer></script>' if c == GH else ""), og=muni_og(pi, mname))
+                 + (f'<script src="{rel}assets/aki.js" defer></script>' if c == GH else ""), og=muni_og(pi, mname),
+                 noindex=cur <= THIN_MUNI_SERVICE)
             count += 1
     print(f"市区町村×サービスのページ: {count:,}")
 
@@ -1655,7 +1656,7 @@ def build_gone(S, codes, periods, latest, offs, names, near_html):
 {f'<section><h2>{E(mk[1])}の{E(short)}</h2><p class="sec-sub"><a href="{href(rel, ms_path(*mk, m))}">{E(mk[1])}の{E(short)}の一覧を見る</a></p></section>' if mk and S[m][latest]["muni"].get(mk) else ''}"""
         page(f"f/{no}/", f"{name}（{place}）｜国のデータに載らなくなった事業所",
              f"{name}（{o['corp']}、{place}）は{LATEST_LABEL}の国の公表データに載っていません。休止・廃止の可能性と、近くの{short}の事業所。",
-             hero, body)
+             hero, body, noindex=True)   # 検索に出さない（中身が少ない）。事業所名で来た人にはサイト内の案内として残す
         n += 1
     print(f"載らなくなった事業所のページ: {n:,}")
 
@@ -1779,6 +1780,20 @@ def around_gh(la, ln, mname=""):
             f'グループホームの住まいが届け出の住所と別の場所にあることもあります。距離はまっすぐ測ったもので、歩く時間は1分80mで計算しためやすです。</p>'
             f'<div class="table-wrap"><table class="info"><tbody>{"".join(rows)}</tbody></table></div>'
             f'<p class="note">{"。".join(cite)}。お店は開業・閉業が反映されていないことがあります。</p></section>')
+
+
+# 検索に出さない（noindex）中身の少ないページ。2026-11 に Google 検索からほぼ消え、19万ページのうち
+# 多くが「クロール済み - インデックス未登録」になったので、中身の少ないページを検索から外してサイト全体の評価を上げる。
+# ページは残し、サイト内のリンクからは見られる。sitemap からは外れる（page() の noindex）。
+THIN_MUNI_SERVICE = 2   # 市区町村×サービスで、事業所がこの数以下のページ（事業所ページとほぼ同じ中身になる）
+
+
+def thin_fac(no, cs, new_nos):
+    """国のデータに営業時間も定員もなく、工賃・第三者評価などジモふくだけの情報もない事業所ページ。
+    グループホームは公表データに時間・定員がほとんど載らないので外さない。新しく載った所・手で足した所も外さない。"""
+    if GH in cs or no in KOUCHIN or no in HYOKA or no in ADDITIONS or any(no in new_nos[c] for c in cs):
+        return False
+    return not any(oc.get("hours") or oc.get("cap") for oc in cs.values())
 
 
 def build_facilities(S, codes, periods, latest, new_nos):
@@ -2006,7 +2021,7 @@ def build_facilities(S, codes, periods, latest, new_nos):
         page(path, title,
              f"{name}は{o['corp']}が運営する{place}の{labels}の事業所。所在地、電話番号、同じ法人や同じ地域の事業所。",
              hero, body, f'<script src="{rel}assets/aki.js" defer></script>' if GH in cs else "", og=muni_og(*mk) if mk else "og/top.png",
-             ld_extra=fac_ld(name, o["corp"], pref, h0, tel, url, labels))
+             ld_extra=fac_ld(name, o["corp"], pref, h0, tel, url, labels), noindex=thin_fac(no, cs, new_nos))
     print(f"施設ページ: {len(offs):,}")
     # 空き情報のフォーム（aki/send.php）が、受け付けてよい事業所かを確かめる一覧
     (OUT / "aki").mkdir(parents=True, exist_ok=True)
