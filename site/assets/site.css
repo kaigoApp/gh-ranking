@@ -75,16 +75,34 @@ a:focus-visible, button:focus-visible, select:focus-visible, summary:focus-visib
 .site-nav a.find { color: var(--on-brand); background: var(--brand); display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; }
 .site-nav a.find:hover { filter: brightness(1.06); background: var(--brand); color: var(--on-brand); }
 .site-nav a.find svg { width: 15px; height: 15px; }
+.site-nav a.news { color: var(--fg); border: 1.5px solid var(--line); padding: 6.5px 12px; }
+.site-nav a.news:hover { border-color: var(--brand); }
 .site-nav a.rep { color: #3a2a00; background: var(--sun); display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; }
 .site-nav a.rep:hover { filter: brightness(1.05); background: var(--sun); color: #3a2a00; }
 .site-nav a.rep svg { width: 16px; height: 16px; }
 @media (max-width: 640px) {
-  .site-nav a:not(.find):not(.rep) { display: none; }
+  .site-nav a:not(.find):not(.rep):not(.news) { display: none; }
   .site-nav { gap: 4px; }
   .site-nav a.rep, .site-nav a.find { padding: 8px 11px; font-size: 13px; white-space: nowrap; }
+  .site-nav a.news { padding: 6.5px 9px; font-size: 13px; white-space: nowrap; }
   .brand .wm { font-size: 20px; }
 }
-@media (max-width: 380px) { .site-nav a.find svg { display: none; } }
+.brand .wm { white-space: nowrap; }
+@media (max-width: 430px) {
+  .site-head .container { gap: 8px; }
+  .site-nav { gap: 3px; }
+  .site-nav a.find svg, .site-nav a.rep svg { display: none; }
+  .site-nav a.rep, .site-nav a.find { padding: 8px 9px; }
+  .brand { gap: 6px; }
+  .brand svg { width: 30px; height: 30px; }
+  .brand .wm { font-size: 18px; }
+}
+@media (max-width: 370px) {
+  .brand svg { width: 26px; height: 26px; }
+  .brand .wm { font-size: 16px; }
+  .site-nav a.rep, .site-nav a.find { padding: 7px 7px; font-size: 12px; }
+  .site-nav a.news { padding: 5.5px 6px; font-size: 12px; }
+}
 @media (max-width: 340px) { .brand .wm { display: none; } }
 
 /* ---- 帯（ヒーロー） ---- */
@@ -931,3 +949,14 @@ ul.plain { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
 .news-item { border-left: 3px solid var(--line, #d6dedd); padding: 2px 0 2px 12px; }
 .news-item h3 { font-size: 16px; margin: 2px 0 4px; line-height: 1.5; }
 .news-item p { margin: 4px 0 0; max-width: 46em; }
+
+/* トップの「障害福祉のニュース」欄 */
+.news-top-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.news-top-list a { display: flex; flex-direction: column; gap: 4px; height: 100%; padding: 12px 14px; border: 1px solid var(--line); border-left: 4px solid var(--brand); border-radius: var(--radius); background: var(--surface); color: var(--fg); text-decoration: none; }
+.news-top-list a:hover { border-color: var(--brand); }
+.news-top-list b { font-size: 15px; line-height: 1.55; }
+.nt-meta { font-size: 12px; color: var(--muted); }
+.news-top-more { margin: 10px 0 0; text-align: right; }
+.news-top-more a { font-weight: 700; }
+.news-top-more i { font-style: normal; margin-left: 4px; }
+.news-item:target { background: var(--accent-soft); border-left-color: var(--brand); }

@@ -579,7 +579,7 @@ def page(path: str, title: str, desc: str, hero: str, body: str, scripts: str = 
 <body>
 <header class="site-head"><div class="container">
   <a class="brand" href="{rel or './'}">{LOGO}<span class="wm">{SITE_NAME}</span><span class="tag">{TAGLINE}</span></a>
-  <nav class="site-nav" aria-label="サイト内"><a href="{rel}#purpose">目的からさがす</a><a href="{rel}#prefs">地域からさがす</a><a href="{rel}data/">データ</a><a class="rep" href="{rel}report/area/"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2.5h7l3.5 3.5v11.5h-10.5z M12 2.5v3.5h3.5 M7.5 10h5 M7.5 13h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>地域レポート</a><a class="find" href="{rel or './'}#search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M13 13l5 5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>さがす</a></nav>
+  <nav class="site-nav" aria-label="サイト内"><a href="{rel}#purpose">目的からさがす</a><a href="{rel}#prefs">地域からさがす</a><a href="{rel}data/">データ</a><a class="news" href="{rel}news/">ニュース</a><a class="rep" href="{rel}report/area/"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2.5h7l3.5 3.5v11.5h-10.5z M12 2.5v3.5h3.5 M7.5 10h5 M7.5 13h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>地域レポート</a><a class="find" href="{rel or './'}#search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M13 13l5 5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>さがす</a></nav>
 </div></header>
 <div class="band{' ' + band if band else ''}"><div class="hero{' split' if split else ''}"><div class="container">{hero}</div></div></div>
 <main><div class="container">{body}</div></main>
@@ -900,6 +900,7 @@ def build():
     body = f"""
 {stats}
 {AKI_NEW}
+{news_top()}
 <section id="purpose"><span id="services"></span><h2>目的からさがす</h2><p class="sec-sub">どんな支援を探しているかを選ぶと、次に地域を選べます。数字は全国の事業所数です。</p>
 <div class="purposes">{"".join(purpose_html)}</div>
 <p class="start-cta"><a href="{START_PATH}"><b>どのサービスを探せばいいかわからない方へ</b><span>年齢とやりたいことを選ぶだけで、探すサービスがわかります。費用のめやす・見学チェックシートもあります。</span></a></p>
@@ -2712,20 +2713,44 @@ def build_about(codes):
 NEWS = ROOT / "data" / "news" / "news.json"
 
 
-def build_news():
-    """障害福祉のニュース。data/news/news.json（毎朝の定期タスクが足す）から /news/ と月ごとの /news/<YYYY-MM>/ を作る。
-    1件は {"date","title","source","url","summary","point"}。記事の転載はせず、見出し・自分の言葉の要約・ひとこと解説・元記事へのリンクだけを載せる。"""
+def load_news():
+    """data/news/news.json を新しい順に返す（必要な項目がないものは外す）。"""
     try:
         items = json.loads(NEWS.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         items = []
-    items = sorted((i for i in items if i.get("date") and i.get("title") and i.get("url")),
-                   key=lambda i: (i["date"], i.get("title", "")), reverse=True)
+    return sorted((i for i in items if i.get("date") and i.get("title") and i.get("url")),
+                  key=lambda i: (i["date"], i.get("title", "")), reverse=True)
+
+
+def news_id(i):
+    """ニュース1件のページ内の目印（トップから /news/#n-xxxx で飛べるように）。"""
+    return "n-" + hashlib.sha1(i["url"].encode("utf-8")).hexdigest()[:8]
+
+
+def news_top(n=3):
+    """トップの「障害福祉のニュース」欄。新しい順に n 件、押すと /news/ のその記事へ。"""
+    items = load_news()[:n]
+    if not items:
+        return ""
+    lis = "".join(
+        f'<li><a href="news/#{news_id(i)}"><span class="nt-meta">{E(i["date"][5:7].lstrip("0"))}月{E(i["date"][8:10].lstrip("0"))}日　{E(i.get("source", ""))}</span>'
+        f'<b>{E(i["title"])}</b></a></li>' for i in items)
+    return (f'<section id="news" class="news-top"><div class="feature-h"><span class="badge">毎朝更新</span><h2>障害福祉のニュース</h2></div>'
+            f'<p class="sec-sub">制度の改正や報酬、行政の発表など、障害福祉の大事な動きを毎朝えらんで、要点とひとこと解説をつけています。</p>'
+            f'<ul class="news-top-list">{lis}</ul>'
+            f'<p class="news-top-more"><a href="news/">ニュースをすべて見る<i aria-hidden="true">→</i></a></p></section>')
+
+
+def build_news():
+    """障害福祉のニュース。data/news/news.json（毎朝の定期タスクが足す）から /news/ と月ごとの /news/<YYYY-MM>/ を作る。
+    1件は {"date","title","source","url","summary","point"}。記事の転載はせず、見出し・自分の言葉の要約・ひとこと解説・元記事へのリンクだけを載せる。"""
+    items = load_news()
     months = sorted({i["date"][:7] for i in items}, reverse=True)
 
     def card(i):
         point = f'<p><b>ひとこと：</b>{E(i["point"])}</p>' if i.get("point") else ""
-        return f"""<li class="news-item"><div class="note">{E(i["date"])}　{E(i.get("source", ""))}</div>
+        return f"""<li class="news-item" id="{news_id(i)}"><div class="note">{E(i["date"])}　{E(i.get("source", ""))}</div>
 <h3><a href="{E(i["url"])}" rel="noopener" target="_blank">{E(i["title"])}</a></h3>
 <p>{E(i.get("summary", ""))}</p>{point}</li>"""
 
