@@ -229,7 +229,11 @@ def excluded(r) -> bool:
 
 # 国の公表データにまだ載っていない事業所を手で足す（data/additions.json）。開所したばかり・運営法人が変わったばかりなど
 ADDITIONS = json.loads((ROOT / "data" / "additions.json").read_text(encoding="utf-8"))["offices"]
-REPLACED = {old: no for no, a in ADDITIONS.items() for old in a.get("replaces", ())}   # 前の事業所番号 → 足した事業所
+REPLACED = {old: no for no, a in ADDITIONS.items() for old in a.get("replaces", ())}
+# 連絡をくださった事業所の無料の紹介（data/shoukai.json）。sample は見本で、SHOUKAI_SAMPLE=1 のときだけ出す
+SHOUKAI = {no: x for no, x in json.loads((ROOT / "data" / "shoukai.json").read_text(encoding="utf-8"))["offices"].items()
+           if x.get("ok") and (not x.get("sample") or os.environ.get("SHOUKAI_SAMPLE") == "1")}
+SHOUKAI_TOP = 6   # トップに並べる数   # 前の事業所番号 → 足した事業所
 
 
 def _addr_key(s: str) -> str:
@@ -821,6 +825,7 @@ def build():
     OUT.mkdir(parents=True, exist_ok=True)
     shutil.copytree(ASSETS, OUT / "assets", dirs_exist_ok=True)
     shutil.copytree(ROOT_FILES, OUT, dirs_exist_ok=True)
+    shutil.copytree(ROOT / "site" / "shoukai", OUT / "shoukai", dirs_exist_ok=True)   # 事業所から届いた写真（data/shoukai.json）
 
     # ---------- トップ
     tot, tot0 = total_series[-1], total_series[-2]
@@ -900,6 +905,7 @@ def build():
     body = f"""
 {stats}
 {AKI_NEW}
+{shoukai_top(S, codes, latest)}
 {news_top()}
 <section id="purpose"><span id="services"></span><h2>目的からさがす</h2><p class="sec-sub">どんな支援を探しているかを選ぶと、次に地域を選べます。数字は全国の事業所数です。</p>
 <div class="purposes">{"".join(purpose_html)}</div>
@@ -1984,6 +1990,9 @@ def build_facilities(S, codes, periods, latest, new_nos):
                           f'<p class="around-links">{more}<a href="{rel}kit/?f={E(no)}" rel="nofollow">このページを紹介する（QRコード・バナー）</a></p></section>')
         report = (f'<p class="note fix-link">情報がまちがっているときは、<a href="{rel}contact/?f={E(no)}&amp;fn={urllib.parse.quote(name)}" rel="nofollow">まちがいを知らせる</a>から教えてください。'
                   f'確かめて、このサイトの表示を直します。</p>'
+                  + ("" if no in SHOUKAI else
+                     f'<p class="note shoukai-ask">事業所の方へ：このページに、特色や写真、見学の案内を<b>無料</b>で載せられます。'
+                     f'<a href="{rel}contact/?s=1&amp;f={E(no)}&amp;fn={urllib.parse.quote(name)}" rel="nofollow">ひとことを載せる</a></p>')
                   + jobs.fac_link(rel, no))
         corp_more_note = f'<p class="note">ほか{corp_more}件は<a href="{href(rel, corp_path(o["corp_key"]))}">法人のページ</a>へ。</p>' if corp_more > 0 and corp_path(o["corp_key"]) else (f'<p class="note">ほか{corp_more}件。</p>' if corp_more > 0 else "")
         near3 = len(near.find(m, *here, k=10 ** 6, skip={no}, max_km=3.0)) if here else None
@@ -2002,6 +2011,7 @@ def build_facilities(S, codes, periods, latest, new_nos):
             AKI_PREF[no] = pi
         body = f"""<div class="fac-cols"><div class="fac-main">
 {aki_sec}
+{shoukai_box(rel, no)}
 {story_sec}
 <section><h2>基本情報</h2>
 <div class="table-wrap"><table class="info"><tbody>{info_html}</tbody></table></div>
@@ -2728,6 +2738,63 @@ def news_id(i):
     return "n-" + hashlib.sha1(i["url"].encode("utf-8")).hexdigest()[:8]
 
 
+def shoukai_cards(S, codes, latest):
+    """紹介する事業所（新しい順）：[(事業所番号, 紹介, 事業所, サービスの短い名前)]。公表データにない（載らなくなった）事業所は出さない。"""
+    out = []
+    for no, x in sorted(SHOUKAI.items(), key=lambda kv: kv[1].get("date", ""), reverse=True):
+        cs = [c for c in codes if no in S[c][latest]["offices"]]
+        if not cs:
+            continue
+        m = GH if GH in cs else cs[0]
+        out.append((no, x, S[m][latest]["offices"][no], "・".join(SERVICES[c][1] for c in cs)))
+    return out
+
+
+def shoukai_photo(rel, x, cls):
+    f = x.get("photo") or ""
+    if not re.fullmatch(r"[\w.-]+\.(?:jpg|jpeg|png|webp|svg)", f):
+        return ""
+    return f'<img class="{cls}" src="{rel}shoukai/{E(f)}" alt="" loading="lazy" decoding="async">'
+
+
+def shoukai_top(S, codes, latest):
+    """トップの「新しく載った事業所」。連絡をくださった事業所を、事業所から届いたひとことと一緒に並べる。"""
+    cards = [c for c in shoukai_cards(S, codes, latest) if c[1].get("top")][:SHOUKAI_TOP]
+    NOPIC = '<span class="sk-pic sk-nopic" aria-hidden="true"></span>'
+    if not cards:
+        return ""
+    lis = "".join(
+        f'<li><a href="{href("", fac_path(no))}">{shoukai_photo("", x, "sk-pic") or NOPIC}'
+        f'<span class="sk-body"><span class="sk-top"><span class="sk-svc">{E(svc)}</span>'
+        + ('<span class="sk-sample">見本</span>' if x.get("sample") else "")
+        + f'<span class="sk-date">{E(x["date"][5:7].lstrip("0"))}月{E(x["date"][8:10].lstrip("0"))}日</span></span>'
+        f'<b class="sk-name">{E(display_name(o))}</b><span class="sk-place">{E(office_place(o))}</span>'
+        f'<span class="sk-catch">{E(x.get("catch", ""))}</span></span></a></li>'
+        for no, x, o, svc in cards)
+    return (f'<section id="shoukai" class="shoukai-new"><div class="feature-h"><span class="badge">事業所からのご紹介</span><h2>新しく載った事業所</h2></div>'
+            f'<p class="sec-sub">ジモふくに連絡をくださった事業所を、事業所から届いたひとことと一緒に紹介しています（新しい順）。</p>'
+            f'<ul class="shoukai-list">{lis}</ul>'
+            f'<p class="shoukai-more">事業所の方へ：ジモふくでのご紹介は<b>無料</b>です。<a href="contact/?s=1">紹介を申し込む</a></p></section>')
+
+
+def shoukai_box(rel, no):
+    """事業所ページの「事業所からのひとこと」。文章と写真は事業所から届いたもの。"""
+    x = SHOUKAI.get(no)
+    if not x:
+        return ""
+    paras = "".join(f"<p>{E(t)}</p>" for t in x.get("text", []) if t)
+    pts = "".join(f"<li>{E(t)}</li>" for t in x.get("points", []) if t)
+    visit = f'<p class="sk-visit"><b>見学・相談</b>{E(x["visit"])}</p>' if x.get("visit") else ""
+    d = x["date"]
+    return (f'<section class="shoukai-box" id="hitokoto"><div class="sk-head"><span class="eyebrow">事業所からのひとこと</span>'
+            + ('<span class="sk-sample">見本</span>' if x.get("sample") else "")
+            + f'</div><h2>{E(x.get("catch", ""))}</h2>'
+            f'<div class="sk-cols">{shoukai_photo(rel, x, "sk-photo")}<div class="sk-text">{paras}'
+            + (f'<ul class="sk-points">{pts}</ul>' if pts else "") + f'{visit}</div></div>'
+            f'<p class="note">この欄の文章と写真は、事業所から寄せられたものです（{E(d[:4])}年{E(d[5:7].lstrip("0"))}月{E(d[8:10].lstrip("0"))}日掲載）。'
+            f'くわしいことは事業所に直接お問い合わせください。</p></section>')
+
+
 def news_top(n=3):
     """トップの「障害福祉のニュース」欄。新しい順に n 件、押すと /news/ のその記事へ。"""
     items = load_news()[:n]
@@ -3443,7 +3510,7 @@ def start_links(rel, here):
     return f'<section class="noprint"><h2>はじめての方へ</h2><div class="start-links">{cards}</div></section>'
 
 
-CONTACT_KINDS = ["掲載内容のまちがい", "サイトの使い方", "レポートについて", "取材・お仕事のご相談", "その他"]  # send.php の KINDS と同じにする
+CONTACT_KINDS = ["掲載内容のまちがい", "事業所の紹介（無料）", "サイトの使い方", "レポートについて", "取材・お仕事のご相談", "その他"]  # send.php の KINDS と同じにする
 
 
 def build_contact():
@@ -3485,9 +3552,13 @@ def build_contact():
     var ed = (q.get("ed") || "").slice(0, 40);
     f.elements.body.value = r + "の地域レポート" + (ed ? "（" + ed + "）" : "") + "を作ってほしいです（リクエスト）。\\n";
   }
-  // 事業所ページの「まちがいを知らせる」から来たとき
+  // 事業所ページの「まちがいを知らせる」「ひとことを載せる」から来たとき
   var fno = q.get("f") || "", fn = (q.get("fn") || "").slice(0, 80);
-  if (/^[0-9A-Za-z]{1,20}$/.test(fno)) {
+  if (q.get("s") === "1") {
+    f.elements.kind.value = "事業所の紹介（無料）";
+    f.elements.body.value = (/^[0-9A-Za-z]{1,20}$/.test(fno) ? "事業所：" + fn + "（事業所番号 " + fno + "）\\n" + location.origin + "/f/" + fno + "/\\n\\n" : "事業所名：\\n\\n")
+      + "紹介してほしいこと（特色・見学の案内など）：\\n\\n写真を載せたいときは、このあと届く返信メールに添付してください。\\n";
+  } else if (/^[0-9A-Za-z]{1,20}$/.test(fno)) {
     f.elements.kind.value = "掲載内容のまちがい";
     f.elements.body.value = "事業所：" + fn + "（事業所番号 " + fno + "）\\n" + location.origin + "/f/" + fno + "/\\n\\nまちがっているところ：\\n正しい内容：\\n";
   }
